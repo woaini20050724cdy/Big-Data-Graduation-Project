@@ -1,0 +1,24 @@
+# 模型与数据（体积大，不入库，按 README 下载/采集）
+models/
+data/raw/
+data/processed/
+data/index/
+data/structured/   # 学校相关的结构化数据（体积小，可按需入库）
+
+# 开发产物（测试报告 / 日志 / 备份 / 临时测试）
+dev/
+
+# 运行期用户数据（聊天记录 / 导出）
+runtime/
+
+# 运行时缓存
+.tmp/
+__pycache__/
+*.pyc
+jieba.cache
+torchinductor_cdy/
+
+# 本地配置/密钥（不允许入库）
+.env
+.env.local
+*.local

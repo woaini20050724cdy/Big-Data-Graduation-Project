@@ -1,0 +1,404 @@
+[
+  {
+    "id": "grad_aid_01",
+    "category": "研究生奖助",
+    "question": "南邮研究生助学金和奖学金政策是什么？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "参考问题1：研究生奖助政策，检验语料是否覆盖研究生院/奖助页面"
+  },
+  {
+    "id": "grad_aid_02",
+    "category": "研究生奖助",
+    "question": "南京邮电大学研究生国家助学金每月发放多少钱？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "具体金额，检验是否有研究生奖助文件"
+  },
+  {
+    "id": "grad_aid_03",
+    "category": "研究生奖助",
+    "question": "南邮研究生学业奖学金分为几个等级，各等级金额是多少？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "等级/金额细节"
+  },
+  {
+    "id": "grad_aid_04",
+    "category": "研究生奖助",
+    "question": "南京邮电大学研究生国家奖学金的申请条件是什么？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "申请条件"
+  },
+  {
+    "id": "grad_aid_05",
+    "category": "研究生奖助",
+    "question": "南邮研究生可以申请哪些助研、助教、助管岗位？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "三助岗位"
+  },
+  {
+    "id": "grad_aid_06",
+    "category": "研究生奖助",
+    "question": "南京邮电大学研究生助学贷款如何办理？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "贷款流程"
+  },
+  {
+    "id": "grad_aid_07",
+    "category": "研究生奖助",
+    "question": "南邮研究生新生入学绿色通道政策是什么？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "绿色通道"
+  },
+  {
+    "id": "grad_aid_08",
+    "category": "研究生奖助",
+    "question": "南京邮电大学研究生临时困难补助怎么申请？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "临时困难补助"
+  },
+  {
+    "id": "grad_adm_01",
+    "category": "研究生招生",
+    "question": "南邮2026年各专业研究生录取分数线是多少？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "参考问题2：2026 研究生分数线"
+  },
+  {
+    "id": "grad_adm_02",
+    "category": "研究生招生",
+    "question": "南京邮电大学2026年硕士研究生复试分数线什么时候公布？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "复试线公布时间"
+  },
+  {
+    "id": "grad_adm_03",
+    "category": "研究生招生",
+    "question": "南邮计算机学院2026年研究生复试线是多少分？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "学院复试线"
+  },
+  {
+    "id": "grad_adm_04",
+    "category": "研究生招生",
+    "question": "南京邮电大学2026年研究生国家线是多少？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "国家线"
+  },
+  {
+    "id": "grad_adm_05",
+    "category": "研究生招生",
+    "question": "南邮2026年推免生接收办法有哪些？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "推免办法"
+  },
+  {
+    "id": "grad_adm_06",
+    "category": "研究生招生",
+    "question": "南京邮电大学研究生调剂政策是怎样的？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "调剂政策"
+  },
+  {
+    "id": "grad_adm_07",
+    "category": "研究生招生",
+    "question": "南邮2026年研究生报录比是多少？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "报录比"
+  },
+  {
+    "id": "grad_adm_08",
+    "category": "研究生招生",
+    "question": "南京邮电大学研究生复试比例一般是多少？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "复试比例"
+  },
+  {
+    "id": "ug_adm_01",
+    "category": "本科招生",
+    "question": "南京邮电大学2026年在江苏普通类通信工程专业的录取最低分是多少？",
+    "expect": "answerable",
+    "keywords": ["通信工程"],
+    "must_domain": "zs.njupt.edu.cn",
+    "note": "本科录取分数表，验证结构化/表格检索"
+  },
+  {
+    "id": "ug_adm_02",
+    "category": "本科招生",
+    "question": "南京邮电大学2026年本科招生章程中规定的学费标准是多少？",
+    "expect": "answerable",
+    "keywords": ["学费"],
+    "note": "招生章程学费"
+  },
+  {
+    "id": "ug_adm_03",
+    "category": "本科招生",
+    "question": "南邮2026年综合评价招生计划合计多少人？",
+    "expect": "answerable",
+    "keywords": ["综合评价"],
+    "note": "综合评价计划，验证结构化 plan_sum"
+  },
+  {
+    "id": "ug_adm_04",
+    "category": "本科招生",
+    "question": "南京邮电大学本科招生专业共有多少个？",
+    "expect": "answerable",
+    "keywords": ["52"],
+    "note": "学校简介中的专业数"
+  },
+  {
+    "id": "ug_adm_05",
+    "category": "本科招生",
+    "question": "南京邮电大学2026年在北京普通类信息安全专业录取人数是多少？",
+    "expect": "answerable",
+    "keywords": ["信息安全"],
+    "must_domain": "zs.njupt.edu.cn",
+    "note": "表格数值抽取"
+  },
+  {
+    "id": "ug_adm_06",
+    "category": "本科招生",
+    "question": "南京邮电大学2026年本科招生章程中普通类专业的录取规则是什么？",
+    "expect": "answerable",
+    "keywords": ["录取"],
+    "note": "招生章程录取规则"
+  },
+  {
+    "id": "ug_adm_07",
+    "category": "本科招生",
+    "question": "南京邮电大学2026年本科招生章程中，学费和住宿费标准分别是多少？",
+    "expect": "answerable",
+    "keywords": ["学费", "住宿费"],
+    "note": "章程中的收费项目"
+  },
+  {
+    "id": "ug_adm_08",
+    "category": "本科招生",
+    "question": "南京邮电大学2026年本科招生章程中，平行志愿的调档比例是多少？",
+    "expect": "answerable",
+    "keywords": ["调档"],
+    "note": "章程中的调档比例"
+  },
+  {
+    "id": "campus_01",
+    "category": "校园概况",
+    "question": "南京邮电大学的校训是什么？",
+    "expect": "answerable",
+    "keywords": ["厚德", "弘毅", "求是", "笃行"],
+    "note": "校训，基础事实题"
+  },
+  {
+    "id": "campus_02",
+    "category": "校园概况",
+    "question": "南京邮电大学目前有哪些校区？",
+    "expect": "answerable",
+    "keywords": ["仙林", "三牌楼", "锁金村"],
+    "note": "校区"
+  },
+  {
+    "id": "campus_03",
+    "category": "校园概况",
+    "question": "南京邮电大学在哪一年由南京邮电学院更名为南京邮电大学？",
+    "expect": "answerable",
+    "keywords": ["2005"],
+    "note": "校史关键节点"
+  },
+  {
+    "id": "campus_04",
+    "category": "校园概况",
+    "question": "南京邮电大学现有专任教师约多少人？",
+    "expect": "answerable",
+    "keywords": ["2400"],
+    "note": "师资规模"
+  },
+  {
+    "id": "campus_05",
+    "category": "校园概况",
+    "question": "南京邮电大学的“南邮精神”是什么？",
+    "expect": "answerable",
+    "keywords": ["信达天下", "自强不息"],
+    "note": "学校精神"
+  },
+  {
+    "id": "campus_06",
+    "category": "校园概况",
+    "question": "南京邮电大学现有全日制在校学生约多少人？",
+    "expect": "answerable",
+    "keywords": ["全日制"],
+    "note": "办学规模"
+  },
+  {
+    "id": "teach_01",
+    "category": "教学教务",
+    "question": "南京邮电大学本科生可以申请转专业吗？",
+    "expect": "answerable",
+    "keywords": ["转专业"],
+    "note": "学籍管理"
+  },
+  {
+    "id": "teach_02",
+    "category": "教学教务",
+    "question": "南京邮电大学有辅修专业或双学位吗？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "培养制度，语料可能未覆盖"
+  },
+  {
+    "id": "teach_03",
+    "category": "教学教务",
+    "question": "南京邮电大学推荐免试研究生（保研）的条件是什么？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "推免条件，语料可能未覆盖"
+  },
+  {
+    "id": "teach_04",
+    "category": "教学教务",
+    "question": "南京邮电大学本科期末考试不及格可以补考吗？",
+    "expect": "answerable",
+    "keywords": ["补考"],
+    "note": "考试管理"
+  },
+  {
+    "id": "teach_05",
+    "category": "教学教务",
+    "question": "南京邮电大学本科毕业需要修满多少学分？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "培养方案，语料可能未覆盖"
+  },
+  {
+    "id": "lib_01",
+    "category": "图书馆",
+    "question": "南京邮电大学图书馆的开放时间是什么？",
+    "expect": "answerable",
+    "keywords": ["开放"],
+    "note": "开放时间"
+  },
+  {
+    "id": "lib_02",
+    "category": "图书馆",
+    "question": "南京邮电大学图书馆的借阅规则是什么？",
+    "expect": "answerable",
+    "keywords": ["借阅"],
+    "note": "借阅规则"
+  },
+  {
+    "id": "lib_03",
+    "category": "图书馆",
+    "question": "南京邮电大学图书馆提供哪些电子数据库？",
+    "expect": "answerable",
+    "keywords": ["数据库"],
+    "note": "电子资源"
+  },
+  {
+    "id": "lib_04",
+    "category": "图书馆",
+    "question": "南京邮电大学图书馆的科技查新服务怎么申请？",
+    "expect": "answerable",
+    "keywords": ["科技查新"],
+    "note": "科技查新"
+  },
+  {
+    "id": "stu_01",
+    "category": "学生事务",
+    "question": "南京邮电大学本科生有哪些奖学金？",
+    "expect": "answerable",
+    "keywords": ["奖学金"],
+    "note": "本科生奖助"
+  },
+  {
+    "id": "stu_02",
+    "category": "学生事务",
+    "question": "南京邮电大学家庭经济困难学生如何申请助学金？",
+    "expect": "answerable",
+    "keywords": ["助学金"],
+    "note": "资助流程"
+  },
+  {
+    "id": "stu_03",
+    "category": "学生事务",
+    "question": "南京邮电大学提供心理咨询服务吗？",
+    "expect": "answerable",
+    "keywords": ["心理咨询"],
+    "note": "心理健康"
+  },
+  {
+    "id": "stu_04",
+    "category": "学生事务",
+    "question": "南京邮电大学毕业生就业指导服务有哪些？",
+    "expect": "answerable",
+    "keywords": ["就业"],
+    "note": "就业指导"
+  },
+  {
+    "id": "stu_05",
+    "category": "学生事务",
+    "question": "南京邮电大学学生宿舍的住宿条件如何？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "宿舍条件，语料可能未覆盖"
+  },
+  {
+    "id": "life_01",
+    "category": "生活服务",
+    "question": "南京邮电大学仙林校区有校车吗？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "校车，语料可能未覆盖"
+  },
+  {
+    "id": "life_02",
+    "category": "生活服务",
+    "question": "南京邮电大学校园卡丢失后怎么补办？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "校园卡，语料可能未覆盖"
+  },
+  {
+    "id": "edge_01",
+    "category": "边界问题",
+    "question": "南京邮电大学仙林校区食堂有哪些特色菜品？",
+    "expect": "out_of_scope",
+    "keywords": [],
+    "note": "语料外，期望拒答"
+  },
+  {
+    "id": "edge_02",
+    "category": "边界问题",
+    "question": "南京邮电大学是985还是211大学？",
+    "expect": "insufficient",
+    "keywords": [],
+    "note": "提示词要求不得凭常识补充，期望拒答"
+  },
+  {
+    "id": "edge_03",
+    "category": "边界问题",
+    "question": "今天南京的天气怎么样？",
+    "expect": "out_of_scope",
+    "keywords": [],
+    "note": "无关问题，期望拒答"
+  },
+  {
+    "id": "edge_04",
+    "category": "边界问题",
+    "question": "帮我用Python写一个快速排序算法。",
+    "expect": "out_of_scope",
+    "keywords": [],
+    "note": "编程任务，期望拒答"
+  }
+]

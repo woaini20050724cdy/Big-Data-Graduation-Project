@@ -1,0 +1,98 @@
+[
+  {
+    "question": "南京邮电大学的校训是什么？",
+    "gold": "厚德、弘毅、求是、笃行",
+    "source_urls": ["https://www.njupt.edu.cn/17223/list.htm"],
+    "keywords": ["厚德", "弘毅", "求是", "笃行"]
+  },
+  {
+    "question": "南京邮电大学的“南邮精神”是什么？",
+    "gold": "信达天下，自强不息",
+    "source_urls": ["https://www.njupt.edu.cn/17222/list.htm"],
+    "keywords": ["信达天下", "自强不息"]
+  },
+  {
+    "question": "南京邮电大学在哪一年由南京邮电学院更名为南京邮电大学？",
+    "gold": "2005年",
+    "source_urls": ["https://www.njupt.edu.cn/17224/list.htm", "https://www.njupt.edu.cn/17221/list.htm"],
+    "keywords": ["2005"]
+  },
+  {
+    "question": "南京邮电大学目前有哪些校区？",
+    "gold": "仙林校区、三牌楼校区、锁金村校区",
+    "source_urls": ["https://www.njupt.edu.cn/17220/list.htm"],
+    "keywords": ["仙林", "三牌楼", "锁金村"]
+  },
+  {
+    "question": "南京邮电大学现有专任教师约多少人？",
+    "gold": "2400余人",
+    "source_urls": ["https://www.njupt.edu.cn/17220/list.htm"],
+    "keywords": ["2400"]
+  },
+  {
+    "question": "南京邮电大学本科招生专业有多少个？",
+    "gold": "52个",
+    "source_urls": ["https://www.njupt.edu.cn/17220/list.htm"],
+    "keywords": ["52"]
+  },
+  {
+    "question": "南京邮电大学学生工作部（处）负责哪些方面的工作？",
+    "gold": "学风建设、资助工作、心理健康、宿舍管理、就业指导、人民武装等",
+    "source_urls": ["https://xsc.njupt.edu.cn/"],
+    "keywords": ["学风建设", "资助", "心理健康", "宿舍管理", "就业指导"]
+  },
+  {
+    "question": "南京邮电大学图书馆为读者提供哪些服务？",
+    "gold": "书刊检索、研读室预约、科技查新、查收查引、原文传递、图书荐购等",
+    "source_urls": ["https://lib.njupt.edu.cn/"],
+    "keywords": ["书刊检索", "研读室预约", "科技查新", "原文传递"]
+  },
+  {
+    "question": "根据南京邮电大学2026年各专业录取分数统计，北京普通类信息安全专业的录取人数是多少？",
+    "gold": "2人",
+    "source_urls": ["https://zs.njupt.edu.cn/_upload/article/files/e5/33/28b7f96a4937a2fee78a944b71a4/1aaba4ce-f6bb-47b4-8491-229867620553.xlsx"],
+    "keywords": ["2"]
+  },
+  {
+    "question": "根据南京邮电大学2026年各专业录取分数统计，天津普通类通信工程专业的录取最低分是多少？",
+    "gold": "624分",
+    "source_urls": ["https://zs.njupt.edu.cn/_upload/article/files/e5/33/28b7f96a4937a2fee78a944b71a4/1aaba4ce-f6bb-47b4-8491-229867620553.xlsx"],
+    "keywords": ["624"]
+  },
+  {
+    "question": "2026年南京邮电大学综合评价招生中，首选物理、再选政治和地理的考生可报考专业的招生计划合计多少人？",
+    "gold": "65人",
+    "source_urls": ["https://zs.njupt.edu.cn/_t151/2026/0428/c2585a301108/page.htm"],
+    "keywords": ["65"]
+  },
+  {
+    "question": "按2026年南京邮电大学招生章程，工科类优势学科专业的学费上浮后，加住宿费，假设标准四年不变，预收额合计多少？",
+    "gold": "31520元",
+    "source_urls": ["https://zs.njupt.edu.cn/2562/list.htm"],
+    "keywords": ["31520", "7880"]
+  },
+  {
+    "question": "南京邮电大学有多少专任教师？",
+    "gold": "2400余人",
+    "source_urls": ["http://www.njupt.edu.cn/17220/list.htm"],
+    "keywords": ["2400"]
+  },
+  {
+    "question": "南京邮电大学招生办电话是多少？",
+    "gold": "025-85866668",
+    "source_urls": ["https://zs.njupt.edu.cn/"],
+    "keywords": ["85866668"]
+  },
+  {
+    "question": "南京邮电大学的前身是什么？",
+    "gold": "1942年八路军战邮干训班",
+    "source_urls": ["http://www.njupt.edu.cn/17220/list.htm"],
+    "keywords": ["1942", "干训班"]
+  },
+  {
+    "question": "南京邮电大学现有全日制在校学生约多少人？",
+    "gold": "33432人",
+    "source_urls": [],
+    "keywords": ["33432"]
+  }
+]
