@@ -18,7 +18,8 @@ import sys
 import json
 import threading
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+# 项目根（config.py / src/ 所在目录）：legacy/ 的上一级
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE)
 
 # 统一 UTF-8，避免中文 Windows 下 stdout 默认 GBK 导致乱码

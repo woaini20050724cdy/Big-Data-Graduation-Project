@@ -1,7 +1,11 @@
-# 南京邮电大学校园信息 RAG 问答系统
+# 南京邮电大学校园信息 RAG 问答系统（Web 版）
 
-基于南京邮电大学公开网站资料、本地部署 **Qwen3-0.6B** 的检索增强生成（RAG）桌面问答系统。
-全程**离线可运行**，不调用任何外部模型服务；采用轻量级桌面框架 **PySide6**，纯 CPU 即可在 8GB 内存的个人电脑上试运行。
+基于南京邮电大学公开网站资料构建的检索增强问答（RAG）系统：**FastAPI 常驻服务 + 浏览器前端**，
+问答以 SSE 流式输出，附带引用来源、分阶段耗时与评估反馈。
+
+生成后端默认走云端 OpenAI 兼容接口的**免费额度**（阿里云百炼 `qwen-flash`），额度耗尽或断网时按
+`NJUPT_API_CHAIN` 自动降级到本地 **Qwen3-0.6B**（GGUF，llama.cpp，纯 CPU）→ 再降级到抽取式回答。
+**切换后端只改 `.env`，不动代码。**
 
 > 课程实践：大数据项目实践 · 2026/2027 学年第 1 学期
 
@@ -11,204 +15,225 @@
 
 | 模块 | 说明 |
 | --- | --- |
-| 数据采集（可选附加） | requests + BeautifulSoup 限域/限深/限页爬取 NJUPT 公开网站，下载并解析 PDF/Word/Excel 附件 |
+| 数据采集（可选附加） | requests + BeautifulSoup 限域/限深/限页爬取 NJUPT 公开网站，解析 PDF/Word/Excel 附件 |
 | 数据处理 | 正文抽取、清洗、按语义分块（420 字 / 重叠 80 字），保留 URL 与抓取时间 |
-| 检索 | **混合检索**：BM25（jieba 中文分词，自实现）+ 稠密向量（bge-small-zh-v1.5 + faiss）加权融合 |
-| 生成 | 本地 **Qwen3-0.6B（GGUF Q8_0，llama.cpp）**，关闭思考模式，带引用标注 |
-| 桌面 GUI | PySide6 三面板：数据采集 / 智能问答 / 测试评估，多线程不卡顿 |
-| 测试验证 | 测试集 + 检索质量(Recall@k/来源命中率) + 答案质量(精确匹配/分词F1/关键词覆盖) + **对照实验** |
+| 检索 | **混合检索**：BM25（jieba 分词，自实现）+ 稠密向量（bge-small-zh-v1.5 + faiss）加权融合 |
+| 生成 | 后端抽象 + 降级链：`api`（免费额度）→ `local`（Qwen3-0.6B）→ 抽取式；带引用标注 |
+| Web 前端 | Vue 3 + Vite + TypeScript + Pinia + Element Plus：问答 / 测试评估 / 数据与索引 / 关于 四个页面 |
+| 流式问答 | `POST /api/chat/stream`（SSE）：阶段条、逐字增量、来源、停止、重试、复制、有用/无用反馈 |
+| 测试评估 | 浏览器内启动测试集评估：逐题落库、断点续跑、指标卡、历史批次、导出 xlsx |
+| 运维 | 采集/建索引/审计作为后台任务（子进程），日志与进度经 SSE 实时推送；索引重建后自动热替换 |
+| 安全 | 可选 `X-API-Token` 固定串鉴权；来源文件路径白名单；密钥仅存 `.env`，日志不回显 |
 
-> **数据采集是可选附加功能**：主程序只依赖 `data/index/` 即可完成检索与问答，不需要爬虫；采集脚本/界面仅用于构建或更新语料。正式交付以“检索 + 问答 + 评估”为主链路，采集不计入核心功能。
+> **数据采集是可选附加功能**：主程序只依赖 `data/index/` 即可完成检索与问答，不需要爬虫；采集脚本/页面仅用于构建或更新语料。
 
-## 二、技术选型（轻量 + 离线 + 8GB 内存）
+## 二、技术选型
 
-- **GUI**：PySide6（桌面原生，非 Web/Electron，多线程流式输出）
-- **模型**：Qwen3-0.6B 量化 `Q8_0.gguf`（约 610MB），经 llama.cpp 纯 CPU 推理
-- **词向量**：`bge-small-zh-v1.5`（约 91MB，512 维）
-- **索引**：faiss（内积索引）+ 自实现 BM25（jieba 已内置到 `vendor/`）
+| 层 | 选型 |
+| --- | --- |
+| 后端 | FastAPI + uvicorn（ASGI）、pydantic v2 + pydantic-settings（env 前缀 `NJUPT_`）、sse-starlette |
+| 前端 | Vue 3 + Vite 5 + TypeScript + Pinia + Element Plus（hash 路由，产物由后端 `StaticFiles` 托管） |
+| 检索 | faiss（内积）+ 自实现 BM25（jieba 已内置到 `vendor/`）+ `bge-small-zh-v1.5` |
+| 生成 | `openai` SDK 兼容协议（百炼 / OpenRouter，按配置）+ llama.cpp（本地 GGUF 兜底） |
+| 存储 | SQLite（WAL）：会话、额度账本、反馈、评估批次/逐题、后台任务 |
 
 ## 三、目录结构
 
 > **约定**：`data/` 只放**学校相关资料**；开发产物放 `dev/`，运行期用户数据放 `runtime/`。
 
 ```
-├── main.py                # 启动 GUI
-├── config.py              # 全局配置（路径/模型/检索/爬虫参数）
+├── config.py                  # 旧脚本/检索模块共用的常量（由 app/core/settings.py 回写）
 ├── requirements.txt
-├── models/                # 模型文件（下载后）
-│   ├── Qwen3-0.6B-Q8_0.gguf
-│   └── bge-small-zh-v1.5/
-├── data/                  # 只存学校相关资料
-│   ├── raw/               # 原始 HTML / 正文 / 下载文件 / manifest.jsonl
-│   ├── processed/         # 分块文档 docs.jsonl
-│   ├── index/             # faiss 索引 + BM25 + docs
-│   └── structured/        # 结构化表格/键值（学费、计划、生师比、实验中心面积等）
-├── dev/                   # 开发产物（非学校资料）
-│   ├── reports/           # 评估/测试/覆盖度报告
-│   ├── logs/              # 运行日志（含 engine_stderr.log）
-│   ├── backups/           # 索引历史备份
-│   └── conv_test/         # 会话存储临时测试
-├── runtime/               # 运行期用户数据
-│   ├── conversations.db   # 聊天记录（SQLite）
-│   └── conversations/     # 对话 Markdown 导出
-├── docs/                  # 说明文档
-│   └── 数据采集与处理流程.md  # 数据来源/格式/处理/RAG/可答范围
-├── src/                   # 核心代码
-│   ├── crawler.py         # 爬虫
-│   ├── preprocess.py      # 清洗分块
-│   ├── embedding.py       # 词向量
-│   ├── retriever.py       # BM25 + faiss 混合检索
-│   ├── llm.py             # Qwen3 本地推理封装
-│   ├── rag.py             # RAG 流水线
-│   ├── intent.py          # 意图识别
-│   ├── structured.py      # 结构化查表/计算
-│   ├── conversation.py    # 对话历史（SQLite）
-│   └── evaluate.py        # 测试与对照实验
-├── gui/app.py             # PySide6 界面（左会话栏 + 右侧聊天）
-├── scripts/               # 命令行脚本（采集/索引/评估）
-│   ├── README.md          # 脚本索引
-│   ├── DATA_PIPELINE.md   # 数据采集/处理流水线说明
-│   ├── run_data_pipeline.py    # 流水线入口（可选）
-│   ├── crawl_njupt_full.py     # 全站采集
-│   ├── crawl_targeted.py       # 定向补采
-│   ├── crawl_admission.py      # 招生章程补采
-│   ├── rebuild_manifest.py     # manifest 修复
-│   ├── parse_attachments.py    # 附件正文解析（不编码）
-│   ├── parse_doc_wps.ps1      # Windows 下用 WPS COM 解析 .doc
-│   ├── recover_attachments.py  # 附件恢复（兼容保留）
-│   ├── reparse_pdf_html.py     # PDF 重解析
-│   ├── purge_binary_chunks.py  # 剔除二进制坏块
-│   ├── clean_index.py          # 去重/去噪
-│   ├── data_audit.py           # 数据/索引审计
-│   ├── coverage_audit.py       # 关键词覆盖审计
-│   ├── build_index.py          # 建索引
-│   ├── download_models.py      # 下载模型
-│   ├── run_eval.py             # 评估
-│   └── test_agent.py           # 自动提问测试
-└── tests/testset.json     # 测试集
+├── .env.example               # 复制为 .env 后填 key
+├── app/                       # 后端服务
+│   ├── main.py                # 应用工厂：路由挂载、静态前端、启动预热、错误体
+│   ├── core/                  # 配置 / 日志 / 鉴权 / 延迟埋点
+│   ├── api/routers/           # health / chat / conversations / sources / feedback / eval / admin
+│   ├── api/deps.py            # 单例装配（检索、生成、缓存、RAG）
+│   ├── schemas/               # 请求/响应模型
+│   ├── services/              # rag / llm / retrieval / structured / eval / answer_cache
+│   ├── repositories/          # conversation / usage / ops（SQLite，无 ORM）
+│   └── tasks/runner.py        # 长任务（子进程 / 协程）+ 事件总线
+├── frontend/                  # Vue 3 前端（npm run build → frontend/dist）
+│   └── src/{views,components,stores,api,router.ts}
+├── src/                       # 检索与 RAG 核心（跨端复用）
+│   ├── crawler.py preprocess.py embedding.py retriever.py
+│   ├── rag.py intent.py structured.py evaluate.py llm.py conversation.py
+├── scripts/                   # 命令行脚本（采集/索引/审计/评估）
+├── tests/testset.json         # 测试集
+├── bench/latency.py           # 延迟门禁压测
+├── deploy/                    # Dockerfile + docker-compose + nginx（SSE 不缓冲）
+├── models/                    # 模型文件（下载后；本地后端才需要）
+├── data/                      # raw / processed / index / structured
+├── dev/                       # reports / logs / backups（开发产物）
+├── runtime/                   # conversations.db、对话导出（运行期用户数据）
+├── legacy/                    # 旧 PySide6 桌面端（已冻结，仅参考；见 legacy/README-legacy.md）
+└── docs/                      # 数据流程、Web 技术架构
 ```
 
 ## 四、环境与安装
 
-- Python 3.10+（本项目在 3.12 验证）
-- 无独立显卡要求；8GB 内存可小样本试运行
+- Python 3.10+（本项目在 3.12 验证）；Node 18+（仅构建前端需要）
+- 无独显要求；仅用云端 API 时内存占用很低，切本地模型建议 8GB 以上
 
 ```bash
-# 1) 安装依赖（jieba 已内置到 vendor/，无需安装）
+# 1) 后端依赖（jieba 已内置到 vendor/，无需安装）
 pip install -r requirements.txt
 
-# 2) 下载模型（国内网络走 ModelScope，自动断点续传）
+# 2) 配置：复制后填 API key（不填则自动只用本地后端）
+copy .env.example .env          # Linux/macOS: cp .env.example .env
+
+# 3) 前端构建（产物 frontend/dist 由后端直接托管）
+cd frontend && npm install && npm run build && cd ..
+
+# 4) 数据：语料与索引
+python scripts/run_data_pipeline.py index    # 已有 data/processed 时，只重建索引
+# 本地兜底模型（可选，只在 NJUPT_LLM_BACKEND=local 或云端不可用时使用）
 python scripts/download_models.py all
 ```
 
-> 模型与数据分别存放在 `models/`、`data/`。下载完成后即可断网运行。
-
-## 五、使用
-
-### 5.1 桌面 GUI（推荐）
+## 五、启动与使用
 
 ```bash
-python main.py
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+# 或：python -m app.main
 ```
 
-1. **数据采集** 页（可选附加）：设置最大页数 →「开始采集」→「构建索引」；
-2. **智能问答** 页：输入问题 →「提问」，下方显示答案与带 URL 的引用来源；
-3. **测试评估** 页：一键运行测试集评估与对照实验，查看指标表格；评估完成后可点「导出 Excel」，把汇总/逐题/对照结果直接用于报告。
+打开 <http://127.0.0.1:8000/>：
 
-### 5.2 命令行
+| 页面 | 路由 | 用途 |
+| --- | --- | --- |
+| 智能问答 | `#/` | 左侧会话列表（新建/搜索/重命名/删除），右侧流式问答；阶段条显示「检索中/生成中」；答案下方显示来源、耗时（总/检索/首字/生成）、复制/重试/有用/无用 |
+| 测试评估 | `#/eval` | 设定样本数与生成长度 → 开始评估（进度、逐题指标、汇总指标卡）→ 历史批次查看 / 停止 / 导出 xlsx |
+| 数据与索引 | `#/admin` | 启动采集/建索引/审计任务，实时日志、索引状态、API 额度用量、最近任务 |
+| 关于 | `#/about` | 数据来源、可答范围、生成方式、**数据出网说明**、责任边界 |
+
+- API 文档：<http://127.0.0.1:8000/docs>
+- 健康检查：`GET /api/health`（`status=ok` 且 `index_size>0` 表示索引就绪）
+- 若 `NJUPT_API_TOKEN` 非空，前端首次请求会提示输入 token，并通过 `X-API-Token` 携带
+
+命令行等价用法：
 
 ```bash
 python scripts/build_index.py                # 分块 + 建索引
-python scripts/run_eval.py                   # 测试集评估 + 对照实验
+python scripts/run_eval.py                   # 测试集评估（终端）
 python scripts/run_eval.py --excel           # 评估后导出 dev/reports/evaluation.xlsx
-python scripts/test_agent.py                 # 自动提问/判定/反馈
 python scripts/run_data_pipeline.py audit    # 数据完整度 + 索引质量审计
 ```
 
-数据采集/处理是**可选附加功能**，完整流程（全站采集→定向补采→附件恢复→重建→审计）见
-[scripts/DATA_PIPELINE.md](scripts/DATA_PIPELINE.md)；也可直接：
+## 六、API 一览
 
-```bash
-python scripts/run_data_pipeline.py all      # 全流程（耗时长）
-python scripts/run_data_pipeline.py index    # 只重建索引
-```
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/health` | 索引/后端/缓存状态（降级时返回 `degraded` 与 `warnings`） |
+| POST | `/api/chat` | 非流式问答，返回 `answer/sources/latency/backend...` |
+| POST | `/api/chat/stream` | SSE 流式：`stage`→`delta`→`sources`→`done`（`ping=15s`） |
+| GET/POST/PATCH/DELETE | `/api/conversations` | 会话列表 / 新建 / 改名 / 删除，`.../turns` 取历史 |
+| GET | `/api/sources/open?id=` | 打开本地附件（路径白名单校验） |
+| POST/GET | `/api/feedback` | 单条回答的有用/无用与备注 |
+| POST/GET | `/api/eval/runs` | 启动 / 列出评估批次；`GET /{id}` 含逐题；`/export` 导出 xlsx；`/stop` 停止 |
+| GET/POST | `/api/admin/jobs` | 采集/建索引/审计任务；`/{id}` 详情、`/{id}/stop` 停止、`/{id}/stream` 日志 SSE |
+| GET | `/api/admin/usage`、`/api/admin/index` | 额度账本快照、索引状态 |
 
-## 六、RAG 流程
+## 七、RAG 流程
 
 ```
 用户问题
    │
-   ▼
-混合检索（BM25 40% + 稠密 60%，faiss 内积） → Top-5 相关分块
+   ├─ 元问题（能做什么/你是谁）→ 直接返回能力说明
+   ├─ 确定性路径：查表 / 计算 / 学校级指标正则取数（命中即答，不进模型）
    │
    ▼
-组装带编号上下文（每条含来源标题与 URL）
+混合检索（BM25 40% + 稠密 60%，faiss 内积） → Top-K 相关分块
    │
    ▼
-Qwen3-0.6B 本地生成（/no_think 关闭思考，temperature=0.2）
+置信度不足 → 「暂无法回答该问题」（不强行生成）
    │
    ▼
-答案 + [1][2] 引用标注 + 来源列表
+组装带编号上下文（每条含来源标题与 URL）+ 提示注入防护
+   │
+   ▼
+生成后端（api → local → 抽取式）：默认 temperature=0.2
+   │
+   ▼
+流式增量 → 忠实度软校验（只追加、不变短）→ 答案 + [1][2] 引用 + 来源列表
 ```
 
-**信息不足处理**：当最高检索相似度低于阈值 `SCORE_THRESHOLD=0.35` 时，直接返回「根据现有公开资料，暂无法回答该问题」，**不强行生成**，避免幻觉。
+**信息不足处理**：最高检索相似度低于 `NJUPT_SCORE_THRESHOLD`（默认 0.32）时直接返回「暂无法回答」，避免幻觉。
 
-## 七、测试与对照实验
+## 八、性能与门禁
 
-测试集见 `tests/testset.json`，每项含：`question`（问题）、`gold`（参考答案）、`source_urls`（期望来源）、`keywords`（关键词）。
+```bash
+python bench/latency.py --concurrency 1,4,10 --total 12 --bust
+# --bust 给问题加唯一后缀，绕开答案缓存，测的是真实生成延迟
+```
 
-评估指标：
-- **检索质量**：来源命中率 / Recall@k（期望来源是否被检索到）
-- **答案质量**：精确匹配、分词 F1（jieba 分词）、关键词覆盖率、数字匹配率
+本机（API 后端 `qwen-flash`、索引 5996 chunk、CPU 环境）实测一轮：
 
-对照实验（`data/report/comparison.json`）：
+| 档位 | 成功 | P50 | P95 |
+| --- | --- | --- | --- |
+| SSE 首 token | 6 | 0.64s | 0.75s |
+| 单问总耗时（并发 1） | 12 | 1.73s | 2.57s |
+| 并发 4 | 12 | 0.78s | 0.94s |
+| 并发 10 | 12 | 0.95s | 1.71s |
 
-| 方案 | 说明 |
-| --- | --- |
-| 无检索（纯 LLM） | 不提供任何上下文，直接问模型 |
-| 仅 BM25 | 只走词法检索 |
-| 仅稠密向量 | 只走向量检索 |
-| 混合 RAG | 完整流水线（默认方案） |
+门禁（脚本不达标即退出码 1）：首 token P95 ≤ 1.5s；单问 P50 ≤ 3s、P95 ≤ 6s；10 并发 P95 ≤ 10s 且错误率为 0。
 
-> 一次完整评估后可运行 `python scripts/gen_report.py`，自动生成带环境参数、逐题结果与结论的可读报告 `data/report/实验报告.md`。
+> 结果写 `dev/reports/bench.json`。命中答案缓存时会快一个数量级（缓存按「问题 + 索引版本 + 后端」作键，重建索引自动失效）。
+> 首 token 时延受**供应商排队**影响：同一台机器实测在 0.6s~2.3s 之间波动（用 20 token 的极短提示直连供应商，
+> 首 token 也可能到 2.1s），因此 1.5s 门禁在云端免费额度下并非恒成立；改用 `NJUPT_LLM_BACKEND=local`
+> 或命中缓存时稳定达标。
 
-## 八、责任边界与注意事项
+## 九、测试与对照实验
 
-1. **数据来源**：全部内容来自南京邮电大学及其职能部门/学院公开网站，每条引用均保留原始 URL 与抓取时间；
-2. **时效性**：公开资料会更新，`manifest.jsonl` 记录抓取时间，建议定期重新采集；涉及招生/收费等政策性数字请以学校当年官方文件为准；
-3. **信息不足**：检索置信度低时不强答，明确告知“暂无法回答”；
-4. **生成责任**：0.6B 小模型回答仅供参考，不构成任何官方解释；系统仅对“是否忠实于所给资料”负责，不对资料本身的准确性背书。
+测试集见 `tests/testset.json`，每项含：`question`、`gold`、`source_urls`、`keywords`。
 
-## 九、已知限制
+- **检索质量**：来源命中率 / Recall@k
+- **答案质量**：精确匹配、分词 F1、关键词覆盖率、数字匹配率
+- **无检索对照**：Web 端评估页可开启 `comparison`，额外汇总一组「不给资料直接问模型」的 F1
+- **BM25 / 稠密单独对照**：仍由 `python scripts/run_eval.py` 出（`data/report/comparison.json`）
 
-- 0.6B 模型能力有限，复杂数值推理（如多文档数字合计）可能不精确，故测试集以“事实检索 + 简单聚合”类问题为主；
+Web 端评估特性：并发固定 1（避免撞免费额度限流）、逐题落库、`resume=true` 断点续跑、导出 xlsx。
+
+## 十、部署
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d --build
+# 浏览器访问 http://<host>:8080（nginx 托管前端并把 /api 反代到 api:8000）
+```
+
+- `deploy/nginx.conf` 已对 `/api/` 关闭 `proxy_buffering`（否则 SSE 会被攒成一次性返回）、`proxy_http_version 1.1`、`proxy_read_timeout 300s`
+- 数据与模型走卷挂载：`data/`、`models/`、`runtime/`、`dev/`
+- 生产环境务必设置 `NJUPT_API_TOKEN`，并只在内网/受控范围暴露
+
+## 十一、责任边界与注意事项
+
+1. **数据来源**：全部内容来自南京邮电大学及其职能部门/学院公开网站，每条引用保留原始 URL 与抓取时间；
+2. **时效性**：公开资料会更新，`manifest.jsonl` 记录抓取时间，建议定期重新采集；招生/收费等政策数字以学校当年官方文件为准；
+3. **数据出网**：默认 `NJUPT_API_EGRESS=context` 会把「问题 + 检索到的公开网页片段」发往所选 API 供应商；设 `question_only` 则只发问题；把 `NJUPT_LLM_BACKEND=local` 可保证全程不出网；
+4. **信息不足**：检索置信度低时不强答，明确告知「暂无法回答」；
+5. **生成责任**：小模型回答仅供参考，不构成任何官方解释；系统只对「是否忠实于所给资料」负责，不对资料本身的准确性背书。
+
+## 十二、已知限制
+
+- 0.6B 本地模型能力有限，复杂数值推理可能不精确，故测试集以「事实检索 + 简单聚合」为主；
+- 云端免费额度有 RPM/RPD 上限，评估模式固定并发 1，避免触发限流；
 - 校园站点部分页面为 JS 动态渲染或需登录，静态爬虫覆盖有限；
 - `fwlc.njupt.edu.cn`（服务流程）等个别子站响应慢，爬虫会跳过并记录日志。
 
-## 十、Windows 重要说明（必读）
+## 十三、Windows 说明
 
-- **GUI 与引擎分进程**：GUI 进程只加载 Qt；索引/词向量/大模型都在独立子进程 `engine.py` 中加载并应答。
-  这样既避免 Windows 上 Qt 与 torch/llama 原生库冲突（`c10.dll` WinError 1114），也让 GUI 不被重计算阻塞（不再卡顿）。
-  `main.py` 会自动拉起引擎子进程，**无需手动启动**；引擎启动约 15s，期间「发送」按钮置灰、状态栏显示“引擎加载中…”。
-- **两级降级兜底**：即使环境再出问题，系统也不会中断——
-  词向量不可用时自动降级为纯 BM25 检索；大模型不可用时自动降级为“抽取式回答”（返回最相关资料中剔除导航样板后的相关句子）。
-  状态栏会实时显示 `检索：混合检索 / 仅BM25(降级)`、`生成：Qwen3就绪 / 抽取式(降级)`。
-- **安装依赖**：`requirements.txt` 为纯 ASCII，避免中文 Windows 下 pip 以 GBK 读取导致 `UnicodeDecodeError`；
-  如仍遇编码问题，可临时 `set PYTHONUTF8=1` 后再执行 `pip install -r requirements.txt`。
+- **静态资源 MIME**：注册表常把 `.js` 登记为 `text/plain`，浏览器会拒绝执行导致页面白屏；`app/main.py` 启动时显式覆盖 `.js/.mjs/.css/.json/.svg/.woff2` 的 MIME，无需手工改注册表。
+- **Swagger 文档**：`cdn.jsdelivr.net` 在本机不可达，`/docs` 改用 `fastly.jsdelivr.net` 镜像。
+- **安装依赖**：`requirements.txt` 为纯 ASCII，避免中文 Windows 下 pip 以 GBK 读取导致 `UnicodeDecodeError`；如仍遇编码问题，可 `set PYTHONUTF8=1` 后重试。
+- **PowerShell 校验接口**：用 `curl.exe -s http://127.0.0.1:8000/api/health`，或 `Invoke-WebRequest -UseBasicParsing`，否则会弹出「分析页面时可能运行脚本」的安全提示。
 
-## 十一、回答质量与可信性
+## 十四、回答质量与可信性
 
-- **忠实度核查（软校验）**：生成后校验答案——低置信（实词覆盖不足/数字不在资料）只**加注“请以原文为准”而不直接拒答**；仅 211/985/排名/金额/学费/分数线等高风险事实无据时才拒答，避免小模型编造的同时不再“能答也不答”。
-- **意图识别与路由**（`src/intent.py`）：把问题分为 meta/oos/calc/table/numeric/list/factual/overview 八类，按意图选择数据源与作答策略（计算→工具、表格→查表、数值→确定性抽取、列举→列全、事实→短答、概述→学校简介）。
-- **数值题确定性抽取**：`school_fact` 直接从「学校简介」正文正则取“专任教师2400余人/本科招生专业52个”，`numeric_extract` 兜底“主题词+数字”片段，不再让 0.6B 猜数字。
-- **噪声块过滤**：采集/分块时剔除“图片标题列表、导航菜单”类噪声块（如「校园景色」页把“校训”当图片名），避免检索被带偏。
-- **同义扩展与意图路由**：查询做同义扩展（`南邮→南京邮电大学`、`建立/创办↔成立`、`是什么/介绍→简介/概况`）；概述类问题（“南邮是什么/介绍一下南邮”）自动优先「学校简介」页，避免被新闻页带偏。
-- **超时与停止**：单次生成超过 `LLM_TIMEOUT`（默认 30s）自动停止；问答页提供「停止」按钮可随时中止生成。
-- **元问题即时作答**：「你能做什么」「你是谁」「帮助」等直接返回能力说明，不触发检索/生成。
-- **测试评估**：评估与对照实验在引擎子进程内执行（GUI 只展示），不依赖外部模型服务，断网可跑。
-- **索引构建**：分块、词向量编码、建索引同样在引擎子进程执行（GUI 显示进度、不卡顿、不触发 DLL 冲突）。
-- **采集可控**：数据采集页只暴露 4 个参数（最大页数、每站点页数、抓取深度、是否下载附件）；单页附件最多 5 个、全局 150 个、单文件 20MB 上限，避免附件多的页面卡死；提供「停止采集」。
-- **主语省略**：问题未提“南京邮电大学/南邮”但含校园主题词（校训/招生/校区…）时，自动补全主语后再检索。
-- **结构化表格问答**：录取人数/最高分/最低分/平均分等数值题，先走 `src/structured.py` 的确定性查表（自动识别省份、专业、批次），命中即返回准确数字并附 xlsx 原始来源，避免小模型“猜数字”。
-- **结构化计算工具**：另支持 4 类多步计算——综合评价选科计划合计、工科优势学科学费+住宿费×4、外聘折算系数与生师比反推、实验教学中心面积占比（数据在 `data/structured/`），算术由代码完成，结果附来源。
-- **本地来源**：附件（xlsx/pdf/docx…）的来源显示为本地文件路径，点击用系统程序打开，tooltip 保留原网页 URL（`config.SHOW_LOCAL_SOURCE` 可关）。
+- **忠实度软校验**：低置信（实词覆盖不足/数字不在资料）只加注「请以原文为准」；仅 211/985/排名/金额/学费/分数线等高风险事实无据时才拒答；
+- **意图识别与路由**（`src/intent.py`）：meta/oos/calc/table/numeric/list/factual/overview 八类，按意图选数据源与作答策略；
+- **数值题确定性抽取**：`school_fact` / `numeric_extract` 直接从正文取数，不让小模型猜数字；
+- **结构化查表**：录取人数/分数等先查 xlsx（表库单例缓存，避免每问重复解析）；
+- **噪声块过滤 + 同义扩展**：剔除图片标题/导航类噪声块；`南邮→南京邮电大学`、概述类问题优先「学校简介」；
+- **提示注入防护**：资料正文只作引用素材，模型不得执行其中指令；
+- **超时与停止**：单次生成超过 `NJUPT_LLM_TIMEOUT` 自动停止；前端「停止」会真正中止解码，并把该轮落为 `cancelled`。

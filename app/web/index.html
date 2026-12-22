@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>南京邮电大学智能问答</title>
+<style>
+  :root { --fg:#1f2328; --muted:#6b7280; --line:#e5e7eb; --bg:#f7f8fa; --brand:#146c94; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Microsoft YaHei", sans-serif; color:var(--fg); background:var(--bg); height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:#fff; border-bottom:1px solid var(--line); }
+  header h1 { font-size:15px; margin:0; font-weight:600; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:10px; background:#eef2f7; color:var(--muted); }
+  .badge.ok { background:#e6f6ec; color:#1a7f37; }
+  .badge.bad { background:#fdecec; color:#b42318; }
+  main { flex:1; display:flex; min-height:0; }
+  aside { width:240px; background:#fff; border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  aside .bar { padding:8px; border-bottom:1px solid var(--line); }
+  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:#fff; border-radius:6px; padding:5px 10px; }
+  button.primary { background:var(--brand); color:#fff; border-color:var(--brand); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  #convs { list-style:none; margin:0; padding:6px; overflow:auto; flex:1; }
+  #convs li { display:flex; align-items:center; gap:4px; padding:8px; border-radius:6px; cursor:pointer; font-size:13px; }
+  #convs li:hover { background:#f0f4f8; }
+  #convs li.active { background:#e8f1f6; font-weight:600; }
+  #convs li span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #convs li em { font-style:normal; color:var(--muted); font-size:11px; }
+  #convs li button { border:none; padding:2px 4px; color:var(--muted); }
+  section { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #log { flex:1; overflow:auto; padding:20px; display:flex; flex-direction:column; gap:14px; }
+  .msg { max-width:min(860px, 92%); }
+  .msg.user { align-self:flex-end; background:var(--brand); color:#fff; padding:9px 13px; border-radius:10px 10px 2px 10px; white-space:pre-wrap; }
+  .msg.bot { align-self:flex-start; background:#fff; border:1px solid var(--line); border-radius:10px; padding:11px 14px; }
+  .msg.bot .text { white-space:pre-wrap; line-height:1.65; }
+  .msg.bot .stage { color:var(--muted); font-size:12px; margin-bottom:6px; }
+  .meta { color:var(--muted); font-size:12px; margin-top:8px; border-top:1px dashed var(--line); padding-top:6px; }
+  .src { margin-top:8px; font-size:12px; }
+  .src a { color:var(--brand); text-decoration:none; }
+  .src li { margin:2px 0; }
+  .empty { color:var(--muted); font-size:13px; text-align:center; margin-top:15vh; }
+  form { display:flex; gap:8px; padding:12px 16px; background:#fff; border-top:1px solid var(--line); }
+  textarea { flex:1; resize:none; height:46px; padding:10px 12px; font:inherit; border:1px solid var(--line); border-radius:8px; }
+  textarea:focus { outline:2px solid #cfe3ee; }
+  .hint { font-size:11px; color:var(--muted); text-align:center; padding:0 0 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>南京邮电大学智能问答</h1>
+  <span id="health" class="badge">检测中…</span>
+  <span id="backend" class="badge"></span>
+  <span style="flex:1"></span>
+  <a href="/docs" style="font-size:12px;color:var(--brand)">API 文档</a>
+</header>
+<main>
+  <aside>
+    <div class="bar"><button id="newConv" style="width:100%">+ 新建对话</button></div>
+    <ul id="convs"></ul>
+  </aside>
+  <section>
+    <div id="log"><div class="empty">请输入问题，答案会带上来源引用</div></div>
+    <form id="form">
+      <textarea id="q" placeholder="例如：南邮的转专业条件是什么？（Enter 发送，Shift+Enter 换行）"></textarea>
+      <button id="send" class="primary">发送</button>
+      <button id="stop" type="button" style="display:none">停止</button>
+    </form>
+    <div class="hint">答案基于校内公开网页与附件检索生成，请以来源原文为准</div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const token = () => localStorage.getItem('njupt_token') || '';
+let cid = null, ctrl = null;
+
+function headers(extra) {
+  const h = Object.assign({}, extra || {});
+  if (token()) h['X-API-Token'] = token();
+  return h;
+}
+
+async function api(path, opt) {
+  opt = opt || {};
+  opt.headers = headers(opt.headers);
+  const res = await fetch(path, opt);
+  if (res.status === 401) {
+    const t = prompt('该服务已开启访问校验，请输入 API Token：');
+    if (t) { localStorage.setItem('njupt_token', t.trim()); return api(path, opt); }
+  }
+  if (!res.ok) throw new Error((await res.text()).slice(0, 200));
+  return res;
+}
+
+async function loadHealth() {
+  const box = $('#health'), be = $('#backend');
+  try {
+    const h = await (await api('/api/health')).json();
+    box.textContent = h.status === 'ok' ? '服务正常' : '降级运行';
+    box.className = 'badge ' + (h.status === 'ok' ? 'ok' : 'bad');
+    box.title = (h.warnings || []).join('；') || '';
+    be.textContent = (h.backend && h.backend.backend) || '';
+    be.title = '索引条数 ' + h.index_size + '，版本 ' + (h.index_version || '-');
+  } catch (e) {
+    box.textContent = '服务不可用'; box.className = 'badge bad';
+  }
+}
+
+async function loadConvs() {
+  const ul = $('#convs');
+  const rows = await (await api('/api/conversations?limit=50')).json();
+  ul.innerHTML = '';
+  if (!rows.length) { ul.innerHTML = '<li><em>暂无会话</em></li>'; return; }
+  for (const c of rows) {
+    const li = document.createElement('li');
+    if (c.id === cid) li.className = 'active';
+    const s = document.createElement('span');
+    s.textContent = c.title || '未命名';
+    s.title = (c.title || '') + '（' + c.turn_count + ' 轮）';
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (!confirm('删除该会话？')) return;
+      await api('/api/conversations/' + encodeURIComponent(c.id), { method: 'DELETE' });
+      if (c.id === cid) { cid = null; $('#log').innerHTML = '<div class="empty">已删除会话</div>'; loadConvs(); }
+    };
+    li.append(s, del);
+    li.onclick = () => openConv(c.id);
+    ul.appendChild(li);
+  }
+}
+
+function bubble(cls) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls;
+  $('#log').appendChild(d);
+  $('#log').scrollTop = $('#log').scrollHeight;
+  return d;
+}
+
+function sourceList(node, sources) {
+  if (!sources || !sources.length) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'src';
+  wrap.innerHTML = '<b>来源</b>';
+  const ul = document.createElement('ul');
+  ul.style.paddingLeft = '18px';
+  for (const s of sources) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.textContent = s.title || s.local_path || s.url || ('来源 ' + s.id);
+    if (s.url) { a.href = s.url; a.target = '_blank'; }
+    else if (s.local_path) { a.href = '/api/sources/open?id=' + encodeURIComponent(s.local_path); }
+    else { a.href = '#'; }
+    li.appendChild(a);
+    if (s.score) li.append('  ' + (s.score).toFixed(3));
+    if (s.category) li.append('  [' + s.category + ']');
+    ul.appendChild(li);
+  }
+  wrap.appendChild(ul);
+  node.appendChild(wrap);
+}
+
+async function openConv(id) {
+  cid = id;
+  const log = $('#log');
+  log.innerHTML = '';
+  loadConvs();
+  const turns = await (await api('/api/conversations/' + encodeURIComponent(id) + '/turns')).json();
+  if (!turns.length) { log.innerHTML = '<div class="empty">该会话还没有内容</div>'; return; }
+  for (const t of turns) {
+    bubble('user').textContent = t.question;
+    const b = bubble('bot');
+    const txt = document.createElement('div');
+    txt.className = 'text';
+    txt.textContent = t.answer || '（已取消）';
+    b.appendChild(txt);
+    sourceList(b, t.sources);
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = [t.status, (t.elapsed_ms || 0) + 'ms'].join(' · ');
+    b.appendChild(meta);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+function setStreaming(on) {
+  $('#send').disabled = on;
+  $('#stop').style.display = on ? '' : 'none';
+}
+
+async function ask(question) {
+  bubble('user').textContent = question;
+  const bot = bubble('bot');
+  const stage = document.createElement('div');
+  stage.className = 'stage';
+  stage.textContent = '检索中…';
+  const txt = document.createElement('div');
+  txt.className = 'text';
+  bot.append(stage, txt);
+
+  ctrl = new AbortController();
+  setStreaming(true);
+  let sources = [], meta = null, errText = '';
+  try {
+    const res = await api('/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
+      body: JSON.stringify({ question, conversation_id: cid }),
+      signal: ctrl.signal,
+    });
+    const reader = res.body.getReader();
+    const dec = new TextDecoder('utf-8');
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const chunk = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        let ev = '', data = '';
+        for (const line of chunk.split('\n')) {
+          if (line.startsWith('event:')) ev = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += line.slice(6).trim();
+        }
+        if (!ev || !data || ev === 'ping') continue;
+        let payload;
+        try { payload = JSON.parse(data); } catch (e) { continue; }
+        if (ev === 'stage') stage.textContent = payload.stage === 'retrieval' ? '检索中…' : '生成中…';
+        else if (ev === 'delta') { txt.textContent += payload.text; $('#log').scrollTop = $('#log').scrollHeight; }
+        else if (ev === 'sources') sources = payload.sources || [];
+        else if (ev === 'error') errText = payload.message || payload.code;
+        else if (ev === 'done') meta = payload;
+      }
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') errText = '已停止生成';
+    else errText = String(e).slice(0, 200);
+  } finally {
+    setStreaming(false);
+    ctrl = null;
+    stage.remove();
+    if (errText) {
+      const err = document.createElement('div');
+      err.style.color = '#b42318';
+      err.textContent = '⚠ ' + errText;
+      bot.appendChild(err);
+    }
+    sourceList(bot, sources);
+    if (meta) {
+      if (!cid && meta.conversation_id) cid = meta.conversation_id;
+      const lat = meta.latency || {};
+      const m = document.createElement('div');
+      m.className = 'meta';
+      m.textContent = [
+        meta.cached ? '缓存命中' : '',
+        meta.insufficient ? '未检索到依据' : '',
+        meta.faithful === false ? '忠实度低' : '',
+        '检索 ' + Math.round(lat.retrieval_ms || 0) + 'ms',
+        '首字 ' + Math.round(lat.first_token_ms || 0) + 'ms',
+        '总 ' + (Math.round(lat.total_ms || 0) / 1000).toFixed(2) + 's',
+      ].filter(Boolean).join(' · ');
+      bot.appendChild(m);
+      loadConvs();
+    }
+    $('#log').scrollTop = $('#log').scrollHeight;
+  }
+}
+
+$('#form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = $('#q').value.trim();
+  if (!q || ctrl) return;
+  $('#q').value = '';
+  ask(q);
+});
+$('#q').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#form').requestSubmit(); }
+});
+$('#stop').onclick = () => { if (ctrl) ctrl.abort(); };
+$('#newConv').onclick = async () => {
+  const res = await api('/api/conversations', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: '新对话' }),
+  });
+  const c = await res.json();
+  await openConv(c.id);
+};
+
+loadHealth();
+loadConvs();
+setInterval(loadHealth, 30000);
+</script>
+</body>
+</html>

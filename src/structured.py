@@ -9,6 +9,7 @@ import os
 import re
 import glob
 import json
+import threading
 
 import config
 
@@ -120,6 +121,23 @@ class TableStore:
         return None
 
 
+_STORE = None
+_STORE_LOCK = threading.Lock()
+
+
+def _store():
+    """表库单例：解析全部 xlsx 需数百毫秒到数秒，进程内只允许加载一次。
+
+    旧实现每次 ``TableStore()`` 都重新 ``read_excel`` 一遍，单问为此多花 3~5 秒。
+    """
+    global _STORE
+    if _STORE is None:
+        with _STORE_LOCK:
+            if _STORE is None:
+                _STORE = TableStore().load()
+    return _STORE
+
+
 _COLUMN_RULES = [
     ("最低分位次", ("位次", "排名")),
     ("最低分", ("最低分", "最低")),
@@ -145,7 +163,7 @@ def _major_col(table):
 
 def table_lookup(query, store=None):
     """确定性查表：省份 sheet + 专业行 + 目标列。返回 dict 或 None。"""
-    store = (store or TableStore()).load()
+    store = store or _store()
     if not store.tables:
         return None
     t = store.find_sheet(query)
@@ -179,7 +197,7 @@ def table_lookup(query, store=None):
 
 def table_sum(query, store=None):
     """按选科/批次条件对某列求和。返回 dict 或 None。"""
-    store = (store or TableStore()).load()
+    store = store or _store()
     if not store.tables:
         return None
     t = store.find_sheet(query)
@@ -231,7 +249,7 @@ def table_total(query, store=None):
     if any(k in query for k in ("研究生", "考研", "硕士", "博士", "教师", "教职工",
                                 "校友", "本科生人数", "在校生", "报名")):
         return None
-    store = (store or TableStore()).load()
+    store = store or _store()
     tables = _score_tables(store)
     if not tables:
         return None
@@ -263,7 +281,7 @@ def table_list(query, store=None):
     """列出某省各专业录取最低分。"""
     if not any(k in query for k in ("各专业", "所有专业", "专业分数线", "录取分数线")):
         return None
-    store = (store or TableStore()).load()
+    store = store or _store()
     tables = _score_tables(store)
     if not tables:
         return None

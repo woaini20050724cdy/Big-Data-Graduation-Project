@@ -472,7 +472,7 @@ class EngineClient(QObject):
         self._start()
 
     def _start(self):
-        engine = os.path.join(config.BASE_DIR, "engine.py")
+        engine = os.path.join(config.BASE_DIR, "legacy", "engine.py")
         errlog = os.path.join(config.LOG_DIR, "engine_stderr.log")
         try:
             os.makedirs(config.LOG_DIR, exist_ok=True)

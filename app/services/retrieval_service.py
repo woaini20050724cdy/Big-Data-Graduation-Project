@@ -1,0 +1,127 @@
+# -*- coding: utf-8 -*-
+"""检索服务：Retriever 全局单例 + 独立线程池 + 索引版本号。
+
+- faiss 只读检索线程安全，BM25 纯计算无共享写 → 直接多线程；
+- 词向量编码是与 torch 交互的重活，统一丢进 ``max_workers=1`` 的线程池，
+  避免与 API 等待、BM25 抢核（同时把 torch 线程数限制在 2）；
+- ``index_version`` = docs.jsonl 的 mtime+size 摘要，用于答案缓存失效与 /health。
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+from app.core.logging import get_logger
+from app.core.settings import Settings
+
+log = get_logger(__name__)
+
+
+class IndexNotReady(RuntimeError):
+    """索引尚未构建（data/index 缺失或不完整）。"""
+
+
+class RetrievalService:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._retriever = None
+        self._lock = threading.Lock()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="retrieval")
+        self.index_version = ""
+        self.index_size = 0
+        self.dense_enabled = False
+        self.error: str | None = None
+
+    # ---------------- 加载 ----------------
+    def _compute_version(self, docs_path: str) -> str:
+        try:
+            st = os.stat(docs_path)
+            raw = f"{st.st_mtime_ns}:{st.st_size}".encode()
+            return hashlib.sha1(raw).hexdigest()[:12]
+        except OSError:
+            return ""
+
+    def _load(self):
+        with self._lock:
+            if self._retriever is not None:
+                return self._retriever
+            docs_path = os.path.join(str(self.settings.index_dir), "docs.jsonl")
+            if not os.path.exists(docs_path):
+                raise IndexNotReady(f"索引不存在：{docs_path}")
+            try:
+                import torch
+                torch.set_num_threads(int(self.settings.embed_threads))
+            except Exception:
+                pass
+
+            emb = None
+            self.dense_enabled = False
+            try:
+                from src.embedding import get_embedder
+                emb = get_embedder()
+                emb.load()
+                self.dense_enabled = True
+            except Exception as exc:  # 词向量不可用 → 纯 BM25
+                log.warning("词向量不可用，降级为 BM25 检索：%s", exc)
+                self.error = f"dense_unavailable: {exc}"
+                emb = None
+
+            from src.retriever import Retriever
+            ret = Retriever(index_dir=str(self.settings.index_dir))
+            if not ret.load(embedder=emb):
+                raise IndexNotReady(f"索引加载失败：{docs_path}")
+
+            self._retriever = ret
+            self.index_size = ret.size
+            self.index_version = self._compute_version(docs_path)
+            self.error = None
+            return ret
+
+    async def ensure_loaded(self):
+        """异步加载（首次调用付一次 I/O + 模型加载成本）。"""
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self._executor, self._load)
+        except IndexNotReady as exc:
+            self.error = str(exc)
+            raise
+
+    def _search(self, query: str, top_k: int | None):
+        ret = self._load()
+        results = ret.search(query, top_k)
+        conf = ret.raw_confidence(query)
+        return results, conf
+
+    async def search_with_conf(self, query: str, top_k: int | None = None):
+        """一次调用同时拿到检索结果与原始置信度（合并旧版重复检索）。"""
+        return await asyncio.get_running_loop().run_in_executor(
+            self._executor, self._search, query, top_k)
+
+    # ---------------- 运维 ----------------
+    async def reload(self):
+        """重建索引后热替换（旧引用仍然服务到替换完成）。"""
+        def _do():
+            with self._lock:
+                self._retriever = None
+            return self._load()
+        return await asyncio.get_running_loop().run_in_executor(self._executor, _do)
+
+    @property
+    def ready(self) -> bool:
+        return self._retriever is not None
+
+    def status(self) -> dict:
+        return {
+            "ready": self.ready,
+            "index_size": self.index_size,
+            "index_version": self.index_version,
+            "dense_ok": self.dense_enabled,
+            "index_dir": str(self.settings.index_dir),
+            "error": self.error,
+        }
+
+    def close(self) -> None:
+        self._executor.shutdown(wait=False, cancel_futures=True)
+        self._retriever = None

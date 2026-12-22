@@ -9,7 +9,7 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE)
 
 import config  # noqa: E402
-import src.conversation as C  # noqa: E402
+import app.repositories.conversation as C  # noqa: E402
 
 
 class ConversationTest(unittest.TestCase):
@@ -21,21 +21,11 @@ class ConversationTest(unittest.TestCase):
         cls._orig_export = config.CONV_EXPORT_DIR
         config.CONV_DB_PATH = os.path.join(cls.tmp, "test.db")
         config.CONV_EXPORT_DIR = os.path.join(cls.tmp, "export")
-        try:
-            if C._CONN is not None:
-                C._CONN.close()
-        except Exception:
-            pass
-        C._CONN = None  # 强制重连到临时库
+        C.reset_connection()  # 强制重连到临时库
 
     @classmethod
     def tearDownClass(cls):
-        try:
-            if C._CONN is not None:
-                C._CONN.close()
-        except Exception:
-            pass
-        C._CONN = None
+        C.reset_connection()
         config.CONV_DB_PATH = cls._orig_db
         config.CONV_EXPORT_DIR = cls._orig_export
 

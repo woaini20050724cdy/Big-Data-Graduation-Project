@@ -281,7 +281,7 @@ event: error   data: {"code":"RATE_LIMIT|TIMEOUT|BACKEND_DOWN","message":"..."}
 
 | 项 | 要求 |
 |---|---|
-| 密钥 | 仅 env（`NJUPT_API_KEY`），`.env` 进 `.gitignore`；日志与错误体禁止回显 key（旧版 `engine_stderr.log` 也需脱敏） |
+| 密钥 | 仅 env（每档一个：`NJUPT_BAILIAN_API_KEY` / `NJUPT_OPENROUTER_API_KEY` / …），`.env` 进 `.gitignore`；日志与错误体禁止回显 key（旧版 `engine_stderr.log` 也需脱敏） |
 | 鉴权 | 单用户：`X-API-Token` 固定串（env 配置）；多用户再上 JWT |
 | 限流 | `slowapi` 按 IP：问答 10/min、任务 2/min；保护 API 额度 |
 | CORS | 白名单 origins（dev `localhost:5173`，prod 同域） |
@@ -347,31 +347,62 @@ event: error   data: {"code":"RATE_LIMIT|TIMEOUT|BACKEND_DOWN","message":"..."}
 
 ---
 
-## 16. 已确认的技术决策（v1 锁定）
+## 16. 已确认的技术决策（v2：免费额度优先）
 
 | 决策点 | 结论 | 落地约束 |
 |---|---|---|
 | 前端形态 | **Vue 3 + Vite + TypeScript + Pinia + Element Plus** | `frontend/` 独立构建，产物 `frontend/dist` 由 Nginx 托管；dev 用 Vite proxy 到 `:8000`；Node 仅构建期依赖 |
-| API 供应商 | **DeepSeek（OpenAI 兼容）** | `base_url=https://api.deepseek.com`、`model=deepseek-chat`、`stream=True`；`openai` SDK 一个 client 搞定，换供应商只改 env |
-| 本地后端 | **保留，作为自动兜底** | `LocalBackend` 信号量=1；API 超时/限流/无 key 时自动回落；`/health` 与前端状态栏明示当前后端 |
+| 生成后端优先级 | **阿里云百炼免费额度（首选）→ OpenRouter `:free`（备用）→ 本地 Qwen3-0.6B（兜底）** | 链式降级：429 / 额度耗尽 / 超时 / 缺 key 自动切下一档；`/health` 与前端状态栏显示当前 profile 与剩余额度估算 |
+| 付费 API | **默认不启用**（DeepSeek 等仅作第 4 档可选 profile） | 只有显式追加到 `NJUPT_API_CHAIN` 才会被调用；默认配置下账单恒为 0 |
+| 本地后端 | **保留，作为最终兜底** | `LocalBackend` 信号量=1；链路全部不可用时回落；UI 明示"已降级本地" |
 
-### 16.1 配置样例（`.env.example`）
+### 16.1 免费额度的工程约束（必须实现，否则额度会失控）
+
+1. **双向额度守门**：控制台开启百炼「**免费额度用尽即停**」；服务端再加 `NJUPT_FREE_TIER_STOP=1` —— 本地 `usage` 账本累计 token 达 `FREE_TOKENS` 即拒绝任何 API 调用并转本地，**双重保险，杜绝意外扣费**。
+2. **进程内限流**：每个 profile 自带 `RPM/RPD`，滑动窗口计数；超限请求排队而非并发打出。
+3. **429 / 额度耗尽识别**：捕获 429 与 `insufficient_quota` / 欠费类错误码 → 该 profile 标记 `exhausted`（冷却 30 分钟）并切下一档，同时写入日志与 `/admin` 告警。
+4. **额度账本**：`usage` 表按 `profile / 日` 累计调用数与 token；`/admin` 与评估页展示"免费额度剩余估算"，评估启动前给出**本任务预估消耗**。
+5. **回答缓存**：`(norm_question, index_version, profile.model)` 命中直接返回，评估重跑不重复消耗额度。
+6. **评估断点续跑**：`eval_cases` 逐题落库，中断后 `resume=true` 只补未完成题；评估模式强制并发 = 1、调用间隔 ≥ `60/RPM`。
+
+### 16.2 配置样例（`.env.example`）
 
 ```dotenv
-# ---- 生成后端 ----
-NJUPT_LLM_BACKEND=api                 # api | local | auto（auto=api→local→抽取式）
-NJUPT_API_BASE_URL=https://api.deepseek.com
-NJUPT_API_MODEL=deepseek-chat
-NJUPT_API_KEY=sk-xxxxxxxx
-NJUPT_API_TIMEOUT=30
-NJUPT_API_MAX_RETRIES=2
-NJUPT_API_CONCURRENCY=4               # 限流保护，避免 429
-NJUPT_API_EGRESS=context              # context=问题+检索片段 | question_only=只发问题
+# ---- 生成后端：链式降级 ----
+NJUPT_LLM_BACKEND=auto                        # api | local | auto
+NJUPT_API_CHAIN=bailian,openrouter,local      # 按序尝试；缺 key / 额度耗尽的自动跳过
+NJUPT_API_EGRESS=context                      # context=问题+检索片段 | question_only=只发问题
+NJUPT_FREE_TIER_STOP=1                        # 1=额度耗尽后拒绝 API，直接转本地
 
-# ---- 本地兜底 ----
+# ---- ① 阿里云百炼（免费额度优先）----
+NJUPT_BAILIAN_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+NJUPT_BAILIAN_MODEL=qwen-flash                # 具体可用免费模型以「权益」页为准
+NJUPT_BAILIAN_API_KEY=sk-xxxxxxxx
+NJUPT_BAILIAN_RPM=60
+NJUPT_BAILIAN_RPD=1500
+NJUPT_BAILIAN_FREE_TOKENS=1000000             # 单模型免费额度总量（账本基准）
+
+# ---- ② OpenRouter 免费模型（备用）----
+NJUPT_OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+NJUPT_OPENROUTER_MODEL=openrouter/free        # 自动路由到当天的 :free 模型
+NJUPT_OPENROUTER_API_KEY=sk-or-xxxxxxxx
+NJUPT_OPENROUTER_RPM=20
+NJUPT_OPENROUTER_RPD=50
+
+# ---- ③ 本地兜底 ----
 NJUPT_LOCAL_MODEL_PATH=models/Qwen3-0.6B-Q8_0.gguf
 NJUPT_LOCAL_N_THREADS=4
 NJUPT_LOCAL_MAX_TOKENS=200
+
+# ---- ④ 可选：付费 profile（默认注释，不参与链路）----
+# NJUPT_DEEPSEEK_BASE_URL=https://api.deepseek.com
+# NJUPT_DEEPSEEK_MODEL=deepseek-chat
+# NJUPT_DEEPSEEK_API_KEY=sk-xxxxxxxx
+
+# ---- 通用 API 行为 ----
+NJUPT_API_TIMEOUT=30
+NJUPT_API_MAX_RETRIES=2
+NJUPT_API_CONCURRENCY=4                        # 日常问答并发；评估模式强制 1
 
 # ---- 检索（沿用现有取值）----
 NJUPT_RETRIEVE_TOP_K=3
@@ -387,8 +418,12 @@ NJUPT_INDEX_DIR=data/index
 NJUPT_DB_PATH=runtime/conversations.db
 ```
 
-### 16.2 对里程碑的影响
+> 实现要点：`settings.api_chain()` 把 `NJUPT_API_CHAIN` 解析为有序 `ApiProfile` 列表，每个 profile 的字段由固定前缀（`BAILIAN_` / `OPENROUTER_` / `DEEPSEEK_`…）拼装；缺 `API_KEY` 的档位在启动时直接跳过并打日志，因此"换供应商"始终只是改 env。
 
-- **M1 收窄**：只需实现 `OpenAIBackend`（DeepSeek）+ `LocalBackend` + `auto` 路由，不做多供应商适配层。
-- **M3 定型**：前端技术栈确定后，`chat store` / `sse.ts`（fetch + ReadableStream）可按 §8 直接落地，SSE 事件模型冻结为 `stage/delta/sources/done/error`。
-- **M5 验收新增一条**：拔网/清空 key 后重启，自动进入 `local` 后端且 `/health` 显示 `backend=local:qwen3-0.6b`，问答仍可用。
+### 16.3 对里程碑的影响
+
+- **M1 增量（本期主要工作量）**：`OpenAIBackend` 做成 profile 驱动 + `api_chain` 降级器 + 滑动窗口限流 + 429/额度耗尽识别 + `usage` 账本；相比 v1 多约 3 个模块，但换来"默认零成本"。
+- **M4 增量**：评估并发固定 1、逐题落库 + `resume` 断点续跑、启动前预估 token 消耗。
+- **M5 验收新增两条**：
+  1. 清空所有 API key 重启 → 自动落到 `local`，`/health` 显示 `backend=local:qwen3-0.6b`，问答仍可用；
+  2. 把 `BAILIAN_FREE_TOKENS` 调到 1 → 下一次提问立刻停止调用 API 并转本地，`/admin` 显示 `exhausted`，账单为 0。

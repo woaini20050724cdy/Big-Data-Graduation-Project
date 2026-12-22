@@ -17,6 +17,11 @@ __pycache__/
 *.pyc
 jieba.cache
 torchinductor_cdy/
+.pytest_cache/
+
+# 前端构建产物与依赖（npm install && npm run build 生成）
+frontend/node_modules/
+frontend/dist/
 
 # 本地配置/密钥（不允许入库）
 .env
