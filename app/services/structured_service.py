@@ -6,6 +6,19 @@
 """
 from __future__ import annotations
 
+from app.core.logging import get_logger
+
+log = get_logger(__name__)
+
+
+def structured_status() -> dict:
+    """结构化数据可用性快照（/health 展示，缺数据要能一眼看见）。"""
+    from src.structured import structured_status as _status
+    try:
+        return _status()
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)[:120]}
+
 
 def structured_answer(query: str) -> dict | None:
     """命中即返回 {answer, sources, ...}；未命中或数据缺失返回 None。"""
@@ -56,12 +69,16 @@ def structured_answer(query: str) -> dict | None:
 
         hl = table_list(query)
         if hl:
-            return {"answer": format_list(hl) + _prov_tail(
-                        f"录取分数统计表（{hl['sheet']}）", "按专业列出最低分/人数"),
-                    "sources": [{"id": 1, "title": f"录取分数统计（{hl['sheet']}）",
+            if hl.get("missing"):
+                title, scope = "各专业录取分数统计表", "覆盖范围见答案"
+            else:
+                title, scope = f"录取分数统计（{hl['sheet']}）", "按专业列出最低分/人数"
+            return {"answer": format_list(hl) + _prov_tail(title, scope),
+                    "sources": [{"id": 1, "title": title,
                                  "url": source_url(hl.get("source", "")),
                                  "score": 1.0, "category": "招生数据"}],
-                    "insufficient": False, "top_score": 1.0, "structured": True}
+                    "insufficient": bool(hl.get("missing")), "top_score": 1.0,
+                    "structured": True}
 
         hp = plan_sum(query)
         if hp:
@@ -96,6 +113,8 @@ def structured_answer(query: str) -> dict | None:
                                  "url": "https://jwc.njupt.edu.cn/", "score": 1.0,
                                  "category": "本科教学"}],
                     "insufficient": False, "top_score": 1.0, "structured": True}
-    except Exception:
+    except Exception:  # noqa: BLE001
+        # 不再静默：结构化数据缺失/损坏曾导致四类计算题整条链路无声失效
+        log.exception("结构化路径异常，已回退通用 RAG：query=%s", (query or "")[:40])
         return None
     return None

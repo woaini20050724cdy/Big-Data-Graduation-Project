@@ -185,7 +185,8 @@ def table_lookup(query, store=None):
             if cell and batch not in cell:   # 空批次视为匹配，避免误杀
                 continue
         major = str(r.get(mcol, "")).strip()
-        if major and major in query:
+        # 专业匹配：全名命中，或问题里的专业简称命中专业名前缀（“计算机科学”→“计算机科学与技术”）
+        if major and (major in query or (len(major) >= 4 and major[:4] in query)):
             raw = r.get(col)
             num = _to_number(raw)
             if num is None:
@@ -277,16 +278,48 @@ def format_total(hit):
     return f"{scope}合计录取 {int(hit['total'])} 人（共 {hit['n']} 条专业记录）。"
 
 
+_PROVINCES = ("北京", "天津", "河北", "山西", "内蒙古", "辽宁", "吉林", "黑龙江",
+              "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南",
+              "湖北", "湖南", "广东", "广西", "海南", "重庆", "四川", "贵州",
+              "云南", "西藏", "陕西", "甘肃", "青海", "宁夏", "新疆")
+
+
+def _province_in(text):
+    """从问题里抽省份名（“江苏省” → 江苏）。"""
+    for p in _PROVINCES:
+        if p in (text or ""):
+            return p
+    return None
+
+
 def table_list(query, store=None):
-    """列出某省各专业录取最低分。"""
+    """列出某省各专业录取最低分。
+
+    - 指定省份但表库无该省 → 返回 missing 命中，如实说明覆盖范围（**不回退到第一张表**，
+      旧实现会因此把“江苏”问题答成“北京”数据）；
+    - 问题点名了具体专业 → 不列全表，交给 table_lookup / 通用 RAG。
+    """
     if not any(k in query for k in ("各专业", "所有专业", "专业分数线", "录取分数线")):
         return None
     store = store or _store()
     tables = _score_tables(store)
     if not tables:
         return None
-    prov = next((t for t in tables if t.sheet in query), None)
-    t = prov or next((t for t in tables if t.sheet == "江苏"), tables[0])
+    prov = _province_in(query)
+    if prov:
+        t = next((x for x in tables if x.sheet and x.sheet.startswith(prov)), None)
+        if t is None:
+            return {"sheet": prov, "rows": [], "source": tables[0].source,
+                    "missing": True, "covered": [x.sheet for x in tables]}
+    else:
+        t = next((x for x in tables if x.sheet == "江苏"), tables[0])
+    # 点名具体专业（含“计算机科学”→“计算机科学与技术”这类前缀匹配）→ 不列全表
+    for r in t.rows:
+        major = str(r.get("专业", "")).strip()
+        if not major:
+            continue
+        if major in query or (len(major) >= 4 and major[:4] in query):
+            return None
     rows = []
     for r in t.rows:
         major = str(r.get("专业", "")).strip()
@@ -301,6 +334,11 @@ def table_list(query, store=None):
 def format_list(hit):
     def fmt(s):
         return str(int(s)) if float(s).is_integer() else s
+    if hit.get("missing"):
+        covered = "、".join(hit.get("covered") or [])
+        return (f"资料中的录取分数统计表未收录{hit['sheet']}的数据；"
+                f"现有表覆盖 {len(hit.get('covered') or [])} 个省份：{covered}。"
+                "为避免给出不准确的分数，本条不作推测。")
     items = "；".join(f"{m} {fmt(s)}" for m, s in hit["rows"][:15])
     more = "" if len(hit["rows"]) <= 15 else f" 等 {len(hit['rows'])} 个专业"
     return f"{hit['sheet']}各专业录取最低分：{items}{more}。"
@@ -366,8 +404,17 @@ def format_plan(hit):
 
 
 _FEES_CACHE = None
-_CN_NUM = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6,
+_CN_NUM = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6,
            "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _parse_years(query, default=4):
+    """解析“两年/四年/3年”等学年数，排除“2026年”这类年份。"""
+    m = re.search(r"(?<!\d)([一二两三四五六七八九十]|\d{1,2})\s*年", query or "")
+    if not m:
+        return default
+    g = m.group(1)
+    return int(g) if g.isdigit() else _CN_NUM.get(g, default)
 
 
 def _load_fees():
@@ -382,13 +429,41 @@ def _load_fees():
 
 
 def fee_calc(query):
-    """学费 + 住宿费：指定类别算预收额；未指定类别时列出全部收费标准。"""
+    """学费 + 住宿费：指定类别算预收额；未指定类别时列出全部收费标准。
+
+    另支持两类常见追问：
+    - 差额：优势学科比普通专业每年/四年多交多少；
+    - 比例：两类专业“（学费+住宿费）”之比。
+    """
     fees = _load_fees()
     if not fees:
         return None
-    cat = next((c for c in ("文科", "理科", "工科", "艺术") if c in query), None)
+    cats = [c for c in ("文科", "理科", "工科", "艺术") if c in query]
+    cat = cats[0] if cats else None
+    acc = fees.get("住宿费", 0)
+    years = _parse_years(query)
+
+    # ① 两类专业费用之比（如“文科总费用约为艺术生的百分之多少”）
+    if len(cats) >= 2 and any(k in query for k in ("百分之", "占比", "比例")):
+        a = fees["学费"].get(cats[0], 0) + acc
+        b = fees["学费"].get(cats[1], 0) + acc
+        if a and b:
+            return {"ratio": a / b * 100, "a_cat": cats[0], "b_cat": cats[1],
+                    "a": a, "b": b}
+
+    # ② 优势学科上浮差额
+    if (any(k in query for k in ("多交", "多出", "多花", "少交", "差多少", "贵多少", "便宜多少"))
+            and ("优势学科" in query or "上浮" in query)):
+        cat = cat or "工科"
+        base = fees["学费"].get(cat) or 0
+        up = fees.get("优势学科上浮", 0.0)
+        if base and up:
+            return {"diff_cat": cat, "base": base, "uplift": up,
+                    "per_year_diff": round(base * up, 2),
+                    "years": years, "total_diff": round(base * up * years, 2)}
+
     if cat is None:
-        if any(k in query for k in ("学费", "住宿费", "收费标准", "收费")):
+        if any(k in query for k in ("学费", "住宿费", "收费标准", "收费", "住宿")):
             return {"general": True, "fees": fees}
         return None
     base = fees["学费"].get(cat)
@@ -396,14 +471,7 @@ def fee_calc(query):
         return None
     uplift = fees.get("优势学科上浮", 0.0) if (
         "优势学科" in query or "上浮" in query) else 0.0
-    years = 4
-    # 只匹配“四年/4年”这类学年数，排除“2026年”等年份
-    m = re.search(r"(?<!\d)([一二三四五六七八九十]|10|[1-9])\s*年", query)
-    if m:
-        g = m.group(1)
-        years = int(g) if g.isdigit() else _CN_NUM.get(g, 4)
     tuition = round(base * (1 + uplift), 2)
-    acc = fees.get("住宿费", 0)
     per_year = round(tuition + acc, 2)
     return {"cat": cat, "base": base, "uplift": uplift, "tuition": tuition,
             "accommodation": acc, "years": years, "per_year": per_year,
@@ -413,13 +481,22 @@ def fee_calc(query):
 def format_fee(hit):
     def fmt(x):
         return str(int(x)) if float(x).is_integer() else f"{x:.2f}"
+    if hit.get("ratio"):
+        return (f"{hit['a_cat']}类专业每年（学费+住宿费）{fmt(hit['a'])} 元，"
+                f"{hit['b_cat']}类 {fmt(hit['b'])} 元，"
+                f"前者约为后者的 {hit['ratio']:.1f}%。")
+    if hit.get("diff_cat"):
+        return (f"{hit['diff_cat']}类优势学科专业学费上浮 {hit['uplift']:.0%}，"
+                f"每年比普通{hit['diff_cat']}类多交 {fmt(hit['per_year_diff'])} 元"
+                f"（{fmt(hit['base'])}×{hit['uplift']:.0%}）；"
+                f"按 {hit['years']} 年计共多 {fmt(hit['total_diff'])} 元。")
     if hit.get("general"):
         fees = hit["fees"]
         parts = "、".join(f"{k} {v} 元/学年" for k, v in fees["学费"].items())
         return (f"学费标准：{parts}；优势学科专业在此基础上上浮 "
                 f"{fees['优势学科上浮']:.0%}；住宿费 {fees['住宿费']} 元/生·学年（预收，多退少补）。")
-    uplift = f"（上浮 {hit['uplift']:.0%}）" if hit["uplift"] else ""
-    return (f"{hit['cat']}类专业学费 {fmt(hit['base'])} 元/年{uplift} → {fmt(hit['tuition'])} 元/年；"
+    uplift = f"（上浮 {hit['uplift']:.0%}，即 {fmt(hit['tuition'])} 元/年）" if hit["uplift"] else ""
+    return (f"{hit['cat']}类专业学费 {fmt(hit['base'])} 元/年{uplift}；"
             f"加住宿费 {fmt(hit['accommodation'])} 元/年，每年 {fmt(hit['per_year'])} 元，"
             f"{hit['years']} 年预收合计 {fmt(hit['total'])} 元。")
 
@@ -445,6 +522,18 @@ def _read_structured(name):
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
     return {}
+
+
+def structured_status():
+    """结构化数据的可用性快照（供 /health 与建模脚本检查；不触发 xlsx 解析）。"""
+    return {
+        "structured_dir": config.STRUCTURED_DIR,
+        "fees": bool(_load_fees()),
+        "lab_centers": bool(_read_structured("lab_centers.json")),
+        "teacher_ratio": bool(_read_structured("teacher_ratio.json")),
+        "plan_2026": bool(_load_plan()),
+        "tables": len(glob.glob(os.path.join(config.RAW_DIR, "files", "*.xls*"))),
+    }
 
 
 def _center_key(name):

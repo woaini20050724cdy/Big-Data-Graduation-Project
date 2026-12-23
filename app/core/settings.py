@@ -108,6 +108,8 @@ class Settings(BaseSettings):
     retrieve_top_k: int = 3
     dense_weight: float = 0.6
     score_threshold: float = 0.32
+    # 相关性门控：核心词在候选块中的覆盖率下限（dense 绝对阈值对中文长句无区分度）
+    gate_min_coverage: float = 0.6
     embed_threads: int = 2
 
     # ---------------- 生成参数 ----------------

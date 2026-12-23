@@ -9,6 +9,7 @@ from fastapi import APIRouter
 
 from app.api.deps import get_answer_cache, get_llm_service, get_retrieval_service
 from app.core.settings import get_settings
+from app.services.structured_service import structured_status
 
 router = APIRouter(prefix="/api", tags=["health"])
 
@@ -34,6 +35,7 @@ async def health() -> dict:
 
         asyncio.create_task(_load())
     status = retrieval.status()
+    structured = structured_status()
     warnings = []
     if not status["ready"]:
         warnings.append("index_missing: 索引未构建，问答返回引导提示")
@@ -41,6 +43,11 @@ async def health() -> dict:
         warnings.append("no_backend: 所有生成后端不可用")
     if status["ready"] and not status["dense_ok"]:
         warnings.append("dense_unavailable: 已降级为 BM25 检索")
+    missing = [k for k in ("fees", "plan_2026", "lab_centers", "teacher_ratio")
+               if not structured.get(k)]
+    if missing:
+        warnings.append("structured_missing: %s 缺失，相关计算题将退化为通用检索"
+                        % ",".join(missing))
     return {
         "status": "ok" if status["ready"] else "degraded",
         "index_size": status["index_size"],
@@ -48,6 +55,7 @@ async def health() -> dict:
         "dense_ok": status["dense_ok"],
         "index_error": status["error"],
         "backend": backend,
+        "structured": structured,
         "cache": get_answer_cache().stats(),
         "warnings": warnings,
     }

@@ -99,6 +99,26 @@ class RetrievalService:
         return await asyncio.get_running_loop().run_in_executor(
             self._executor, self._search, query, top_k)
 
+    def scan_terms(self, terms, limit: int = 5):
+        """字面扫描：找同时包含全部关键词的块（如“公办”这类低频专名，向量检索常漏）。"""
+        terms = [t for t in terms if t]
+        if not terms:
+            return []
+        ret = self._load()
+        hits = [doc for doc in ret.docs
+                if all(t in (doc.get("text") or "") for t in terms)]
+        return [(doc, 0.9) for doc in hits[:limit]]
+
+    def scan_titles(self, terms, limit: int = 3):
+        """标题扫描：按页面标题定位文档（如“2026年…招生章程”这类页面级问题）。"""
+        terms = [t for t in terms if t]
+        if not terms:
+            return []
+        ret = self._load()
+        hits = [doc for doc in ret.docs
+                if all(t in (doc.get("title") or "") for t in terms)]
+        return [(doc, 0.95) for doc in hits[:limit]]
+
     # ---------------- 运维 ----------------
     async def reload(self):
         """重建索引后热替换（旧引用仍然服务到替换完成）。"""

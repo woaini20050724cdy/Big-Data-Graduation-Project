@@ -70,12 +70,24 @@ def _load_manifest(raw_dir):
 
 
 def _is_noise_chunk(text: str) -> bool:
-    """判断是否为“图片标题列表/导航”类噪声块：行数多且绝大多数是短行。"""
+    """判断是否为“图片标题列表/导航”类噪声块：行数多、绝大多数是短行、且不成句无数据。
+
+    注意：条款/表格化正文在 PDF/HTML 抽取后常表现为“每行一个数字或短语”
+    （如收费标准的 ``工科类专业每生每年 / 5800 / 元``），只看短行占比会把这类
+    关键正文误删——实测 2026 章程的“工科 5800 元、上浮 10%、住宿费 1500”整块因此丢失。
+    故追加“含句读”才判正文，避免误删数字密集的条款块。
+    """
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     if len(lines) < 8:
         return False
     short = sum(1 for ln in lines if len(ln) <= 8)
-    return short / len(lines) >= 0.7
+    if short / len(lines) < 0.7:
+        return False
+    joined = " ".join(lines)
+    # 含句读（。；）或较多逗号 → 正文；导航菜单/图片标题清单几乎没有标点
+    if joined.count("。") + joined.count("；") >= 1 or joined.count("，") >= 3:
+        return False
+    return True
 
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
