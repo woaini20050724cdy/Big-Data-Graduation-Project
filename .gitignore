@@ -3,7 +3,13 @@ models/
 data/raw/
 data/processed/
 data/index/
-data/structured/   # 学校相关的结构化数据（体积小，可按需入库）
+# 学校相关的结构化数据（由 scripts/build_structured.py 从 raw 生成，可复现，不入库）
+data/structured/
+# 采集链接图缓存（15MB，由 discover 自动重建）与演练日志；关键词/主题包配置保留入库
+data/crawl/link_index.json
+data/crawl/runs/
+# 测试临时库/导出
+data/_convtest/
 
 # 开发产物（测试报告 / 日志 / 备份 / 临时测试）
 dev/
@@ -27,3 +33,7 @@ frontend/dist/
 .env
 .env.local
 *.local
+
+# AI 协作工具本地会话/记忆与文档转换中间产物
+.workbuddy/
+*.miora

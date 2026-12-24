@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.security import verify_token
 from app.repositories import conversation as conv_store
-from app.schemas.conversation import (ConversationCreate, ConversationOut,
-                                      ConversationPatch, TurnOut)
+from app.schemas.conversation import (BatchDeleteIn, ConversationCreate,
+                                      ConversationOut, ConversationPatch, TurnOut)
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"],
                    dependencies=[Depends(verify_token)])
@@ -46,6 +46,25 @@ async def list_conversations(q: str = Query(default=""), limit: int = Query(defa
 async def create_conversation(body: ConversationCreate) -> ConversationOut:
     cid = conv_store.create_conversation(body.title)
     return _to_conv(conv_store.get_conversation(cid))
+
+
+@router.post("/batch-delete")
+async def batch_delete_conversations(body: BatchDeleteIn) -> dict:
+    """批量删除会话（含其全部轮次与导出文件）。不存在的 id 静默跳过。"""
+    ids = list(dict.fromkeys(body.ids))
+    deleted = conv_store.delete_conversations(ids)
+    return {"ok": True, "deleted": deleted, "requested": len(ids),
+            "not_found": len(ids) - deleted}
+
+
+@router.delete("")
+async def clear_conversations(confirm: bool = Query(default=False)) -> dict:
+    """清空全部会话历史（含归档）。必须显式 confirm=true，防误触。"""
+    if not confirm:
+        raise HTTPException(status_code=400,
+                            detail="清空全部会话需显式确认：DELETE /api/conversations?confirm=true")
+    deleted = conv_store.clear_conversations()
+    return {"ok": True, "deleted": deleted}
 
 
 @router.patch("/{cid}", response_model=ConversationOut)

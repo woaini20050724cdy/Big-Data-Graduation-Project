@@ -56,6 +56,9 @@ def _persist(turn_id: str, cid: str, text: str, sources: list[dict], meta: dict,
         first_token_ms=int(lat.get("first_token_ms") or 0) or None,
         decode_ms=int(lat.get("decode_ms") or 0) or None,
         backend=meta.get("backend") or "",
+        intent=meta.get("intent") or None,
+        answer_path=meta.get("answer_path") or None,
+        gate_passed=meta.get("gate_passed"),
         cancelled=cancelled,
     )
     if meta.get("event") == "error":

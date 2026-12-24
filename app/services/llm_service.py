@@ -100,13 +100,18 @@ class ProfileGuard:
         self.last_error = ""
 
     @property
+    def ledger_key(self) -> str:
+        """账本键：provider:model。切换模型后按新模型单独计量，不被旧模型耗尽记录挡住。"""
+        return f"{self.profile.name}:{self.profile.model}"
+
+    @property
     def exhausted(self) -> bool:
         return time.time() < self._exhausted_until
 
     def quota_left(self) -> int | None:
         if not self.profile.free_tokens:
             return None
-        return max(0, self.profile.free_tokens - self.ledger.total_tokens(self.profile.name))
+        return max(0, self.profile.free_tokens - self.ledger.total_tokens(self.ledger_key))
 
     async def acquire(self) -> None:
         """限流等待 + 额度守门；不可用时抛 BackendUnavailable（由链路切下一档）。"""
@@ -115,7 +120,7 @@ class ProfileGuard:
         left = self.quota_left()
         if self.free_tier_stop and left is not None and left <= 0:
             raise BackendUnavailable(f"{self.profile.label} 免费额度已用尽")
-        if self.profile.rpd and self.ledger.daily(self.profile.name)["calls"] >= self.profile.rpd:
+        if self.profile.rpd and self.ledger.daily(self.ledger_key)["calls"] >= self.profile.rpd:
             raise BackendUnavailable(f"{self.profile.label} 今日调用次数已达上限")
         if self.profile.rpm:
             while True:
@@ -130,7 +135,7 @@ class ProfileGuard:
                 await asyncio.sleep(max(wait, 0.05))
 
     def note_success(self, prompt_tokens: int = 0, completion_tokens: int = 0) -> None:
-        self.ledger.record(self.profile.name, prompt_tokens, completion_tokens)
+        self.ledger.record(self.ledger_key, prompt_tokens, completion_tokens)
 
     def note_failure(self, exc: BaseException) -> None:
         code = classify_error(exc)
@@ -182,14 +187,39 @@ class OpenAIBackend:
 
     async def _create(self, **kwargs):
         client = self._get_client()
-        try:
-            return await client.chat.completions.create(**kwargs)
-        except Exception as exc:
-            # 部分网关不支持 stream_options，去掉后重试一次
-            if "stream_options" in str(exc):
-                kwargs.pop("stream_options", None)
+        extra = None
+        host = (self.profile.base_url or "").lower()
+        if getattr(self.settings, "api_disable_thinking", True) and (
+                "dashscope" in host or "aliyuncs" in host):
+            extra = {"enable_thinking": False}
+            kwargs.setdefault("extra_body", extra)
+        for _ in range(4):
+            try:
                 return await client.chat.completions.create(**kwargs)
-            raise
+            except Exception as exc:
+                low = str(exc).lower()
+                changed = False
+                # 部分网关不支持 stream_options，去掉后重试
+                if "stream_options" in low and "stream_options" in kwargs:
+                    kwargs.pop("stream_options", None)
+                    changed = True
+                # 部分模型（如 kimi-k3 系列）不支持自定义采样参数：去掉 temperature/top_p 重试
+                elif (("temperature" in low or "top_p" in low)
+                      and ("not support" in low or "unsupported" in low or "invalid" in low)):
+                    for k in ("temperature", "top_p"):
+                        if k in kwargs:
+                            kwargs.pop(k, None)
+                            changed = True
+                # 不支持 enable_thinking 的模型/网关：去掉后重试
+                elif extra is not None and "extra_body" in kwargs and (
+                        "enable_thinking" in low or "extra_body" in low
+                        or "parameter" in low or "invalid" in low):
+                    kwargs.pop("extra_body", None)
+                    extra = None
+                    changed = True
+                if not changed:
+                    raise
+        raise RuntimeError(f"模型 {self.profile.model} 参数重试次数耗尽")
 
     async def stream(self, messages: list[Msg], *, max_tokens: int,
                      temperature: float = 0.2, top_p: float = 0.9) -> AsyncIterator[str]:

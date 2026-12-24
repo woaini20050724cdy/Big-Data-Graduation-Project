@@ -7,6 +7,7 @@ export const useHealthStore = defineStore('health', () => {
   const data = ref<Health | null>(null)
   const failed = ref(false)
   let timer: number | undefined
+  let fastTimer: number | undefined
 
   const ok = computed(() => !failed.value && data.value?.status === 'ok')
   const label = computed(() => {
@@ -16,6 +17,7 @@ export const useHealthStore = defineStore('health', () => {
   })
   const backendName = computed(() => data.value?.backend?.backend || '')
   const tip = computed(() => (data.value?.warnings || []).join('；') || '索引与生成后端均正常')
+  const indexBuilding = computed(() => !!data.value?.index_building)
 
   async function refresh(): Promise<void> {
     try {
@@ -24,6 +26,10 @@ export const useHealthStore = defineStore('health', () => {
     } catch {
       failed.value = true
     }
+    // 索引构建期间加密轮询，构建结束尽快收起提示条
+    if (fastTimer) window.clearTimeout(fastTimer)
+    fastTimer = undefined
+    if (indexBuilding.value) fastTimer = window.setTimeout(refresh, 3000)
   }
 
   function startPolling(intervalMs = 20000): void {
@@ -32,5 +38,7 @@ export const useHealthStore = defineStore('health', () => {
     timer = window.setInterval(refresh, intervalMs)
   }
 
-  return { data, failed, ok, label, backendName, tip, refresh, startPolling }
+  return {
+    data, failed, ok, label, backendName, tip, indexBuilding, refresh, startPolling,
+  }
 })

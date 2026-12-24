@@ -1,0 +1,359 @@
+{
+ "version": "2026-12-24",
+ "description": "基于 data/crawl/keywords.json 随机抽样（seed=20261224，20 个主题共 50 个关键词，每主题 2~3 题）构造的校园问答评估题集，用于评测当前 RAG 问答效果。",
+ "source": "data/crawl/keywords.json",
+ "seed": 20261224,
+ "count": 50,
+ "questions": [
+  {
+   "id": "q01",
+   "topic_id": "school",
+   "topic": "学校概况与校区",
+   "keyword": "学校章程",
+   "question": "南京邮电大学章程里规定的办学宗旨和学校定位是什么？"
+  },
+  {
+   "id": "q02",
+   "topic_id": "school",
+   "topic": "学校概况与校区",
+   "keyword": "学校地址",
+   "question": "南邮仙林校区和三牌楼校区的地址分别在哪？"
+  },
+  {
+   "id": "q03",
+   "topic_id": "admission_ug",
+   "topic": "本科招生",
+   "keyword": "综合评价",
+   "question": "2026年综合评价招生的报名条件和考试安排是什么？"
+  },
+  {
+   "id": "q04",
+   "topic_id": "admission_ug",
+   "topic": "本科招生",
+   "keyword": "招生问答",
+   "question": "南邮本科招生的常见问题里，转专业和辅修是怎么说的？"
+  },
+  {
+   "id": "q05",
+   "topic_id": "admission_grad",
+   "topic": "研究生招生",
+   "keyword": "研究生招生简章",
+   "question": "2027年硕士研究生招生简章里报考条件是什么？"
+  },
+  {
+   "id": "q06",
+   "topic_id": "admission_grad",
+   "topic": "研究生招生",
+   "keyword": "拟录取名单",
+   "question": "2026年硕士研究生拟录取名单在哪里公示？"
+  },
+  {
+   "id": "q07",
+   "topic_id": "admission_grad",
+   "topic": "研究生招生",
+   "keyword": "研究生学费",
+   "question": "硕士研究生学费一年多少钱，奖助学金怎么发？"
+  },
+  {
+   "id": "q08",
+   "topic_id": "academic",
+   "topic": "学籍与教务",
+   "keyword": "选课",
+   "question": "每学期选课什么时候开始，退选课有什么规定？"
+  },
+  {
+   "id": "q09",
+   "topic_id": "academic",
+   "topic": "学籍与教务",
+   "keyword": "学位授予",
+   "question": "南京邮电大学学士学位授予条件是什么？"
+  },
+  {
+   "id": "q10",
+   "topic_id": "academic",
+   "topic": "学籍与教务",
+   "keyword": "重修",
+   "question": "课程重修怎么申请，重修费怎么算？"
+  },
+  {
+   "id": "q11",
+   "topic_id": "graduation",
+   "topic": "毕业与论文",
+   "keyword": "答辩",
+   "question": "本科毕业论文答辩一般在什么时间进行？"
+  },
+  {
+   "id": "q12",
+   "topic_id": "graduation",
+   "topic": "毕业与论文",
+   "keyword": "第二课堂",
+   "question": "第二课堂成绩单怎么获得学分，包括哪些活动？"
+  },
+  {
+   "id": "q13",
+   "topic_id": "graduation",
+   "topic": "毕业与论文",
+   "keyword": "毕业论文",
+   "question": "毕业论文的查重率和格式要求是什么？"
+  },
+  {
+   "id": "q14",
+   "topic_id": "aid",
+   "topic": "奖助学金与评优",
+   "keyword": "国家励志奖学金",
+   "question": "国家励志奖学金的申请条件和金额是多少？"
+  },
+  {
+   "id": "q15",
+   "topic_id": "aid",
+   "topic": "奖助学金与评优",
+   "keyword": "助学金",
+   "question": "国家助学金分几档，每档多少钱？"
+  },
+  {
+   "id": "q16",
+   "topic_id": "aid",
+   "topic": "奖助学金与评优",
+   "keyword": "生源地助学贷款",
+   "question": "生源地信用助学贷款怎么申请，需要哪些材料？"
+  },
+  {
+   "id": "q17",
+   "topic_id": "tuimian",
+   "topic": "推免与升学",
+   "keyword": "推免",
+   "question": "推免生需要满足哪些基本条件？"
+  },
+  {
+   "id": "q18",
+   "topic_id": "tuimian",
+   "topic": "推免与升学",
+   "keyword": "保研",
+   "question": "保研名额是怎么分配到各个学院的？"
+  },
+  {
+   "id": "q19",
+   "topic_id": "tuimian",
+   "topic": "推免与升学",
+   "keyword": "考研",
+   "question": "学校对考研学生有哪些支持和自习安排？"
+  },
+  {
+   "id": "q20",
+   "topic_id": "employment",
+   "topic": "就业与创业",
+   "keyword": "实习",
+   "question": "本科生实习是学校统一安排还是自己找？"
+  },
+  {
+   "id": "q21",
+   "topic_id": "employment",
+   "topic": "就业与创业",
+   "keyword": "户口迁移",
+   "question": "新生入学户口迁移需要什么材料，可以迁到学校吗？"
+  },
+  {
+   "id": "q22",
+   "topic_id": "campus_life",
+   "topic": "宿舍与后勤",
+   "keyword": "水电费",
+   "question": "宿舍水电费怎么交，每月大概多少钱？"
+  },
+  {
+   "id": "q23",
+   "topic_id": "campus_life",
+   "topic": "宿舍与后勤",
+   "keyword": "校园卡",
+   "question": "校园卡丢了怎么挂失和补办？"
+  },
+  {
+   "id": "q24",
+   "topic_id": "safety_health",
+   "topic": "校园安全与医疗",
+   "keyword": "大学生医保",
+   "question": "大学生医保怎么参保，看病怎么报销？"
+  },
+  {
+   "id": "q25",
+   "topic_id": "safety_health",
+   "topic": "校园安全与医疗",
+   "keyword": "门诊时间",
+   "question": "校医院门诊时间是怎么安排的，周末上班吗？"
+  },
+  {
+   "id": "q26",
+   "topic_id": "safety_health",
+   "topic": "校园安全与医疗",
+   "keyword": "校医院",
+   "question": "校医院在哪个校区，能看什么科？"
+  },
+  {
+   "id": "q27",
+   "topic_id": "library",
+   "topic": "图书馆与学习资源",
+   "keyword": "续借",
+   "question": "图书馆借的书到期了怎么续借，可以续借几次？"
+  },
+  {
+   "id": "q28",
+   "topic_id": "library",
+   "topic": "图书馆与学习资源",
+   "keyword": "开放时间",
+   "question": "图书馆暑假期间的开放时间是什么？"
+  },
+  {
+   "id": "q29",
+   "topic_id": "labs",
+   "topic": "实验室与实践",
+   "keyword": "大创项目",
+   "question": "大创项目怎么申报，一般什么时候能参加？"
+  },
+  {
+   "id": "q30",
+   "topic_id": "labs",
+   "topic": "实验室与实践",
+   "keyword": "实验教学",
+   "question": "实验教学中心的开放预约流程是什么？"
+  },
+  {
+   "id": "q31",
+   "topic_id": "international",
+   "topic": "国际交流",
+   "keyword": "交流项目",
+   "question": "学校有哪些海外交流项目，申请条件是什么？"
+  },
+  {
+   "id": "q32",
+   "topic_id": "international",
+   "topic": "国际交流",
+   "keyword": "访学",
+   "question": "去国外访学的学分能认定回学校吗？"
+  },
+  {
+   "id": "q33",
+   "topic_id": "student_affairs",
+   "topic": "党团学工与社团",
+   "keyword": "军训",
+   "question": "新生军训一般什么时候开始，要军训多久？"
+  },
+  {
+   "id": "q34",
+   "topic_id": "student_affairs",
+   "topic": "党团学工与社团",
+   "keyword": "辅导员",
+   "question": "辅导员的主要职责是什么，怎么联系自己的辅导员？"
+  },
+  {
+   "id": "q35",
+   "topic_id": "student_affairs",
+   "topic": "党团学工与社团",
+   "keyword": "社会实践",
+   "question": "暑期社会实践怎么立项和评优？"
+  },
+  {
+   "id": "q36",
+   "topic_id": "finance",
+   "topic": "财务与缴费",
+   "keyword": "银行卡",
+   "question": "学校发的银行卡有什么用，怎么绑定缴费？"
+  },
+  {
+   "id": "q37",
+   "topic_id": "finance",
+   "topic": "财务与缴费",
+   "keyword": "学费",
+   "question": "2026年本科专业学费标准是多少？"
+  },
+  {
+   "id": "q38",
+   "topic_id": "finance",
+   "topic": "财务与缴费",
+   "keyword": "收费标准",
+   "question": "住宿费和学费的收费标准在哪里查？"
+  },
+  {
+   "id": "q39",
+   "topic_id": "it",
+   "topic": "网络与信息化",
+   "keyword": "统一身份认证",
+   "question": "统一身份认证密码忘了怎么重置？"
+  },
+  {
+   "id": "q40",
+   "topic_id": "it",
+   "topic": "网络与信息化",
+   "keyword": "网络服务",
+   "question": "宿舍校园网怎么办理，网速和收费怎样？"
+  },
+  {
+   "id": "q41",
+   "topic_id": "it",
+   "topic": "网络与信息化",
+   "keyword": "校园邮箱",
+   "question": "学生校园邮箱怎么申请？"
+  },
+  {
+   "id": "q42",
+   "topic_id": "calendar",
+   "topic": "校历与作息",
+   "keyword": "作息时间",
+   "question": "南邮的上课作息时间表是怎样的？"
+  },
+  {
+   "id": "q43",
+   "topic_id": "calendar",
+   "topic": "校历与作息",
+   "keyword": "校园开放日",
+   "question": "学校有校园开放日吗，怎么预约参观？"
+  },
+  {
+   "id": "q44",
+   "topic_id": "sports",
+   "topic": "体育与体测",
+   "keyword": "运动会",
+   "question": "校运动会一般什么时候举办，怎么报名？"
+  },
+  {
+   "id": "q45",
+   "topic_id": "sports",
+   "topic": "体育与体测",
+   "keyword": "体质测试",
+   "question": "大学生体质测试包括哪些项目，不合格怎么办？"
+  },
+  {
+   "id": "q46",
+   "topic_id": "rules",
+   "topic": "规章制度与信息公开",
+   "keyword": "学生手册",
+   "question": "2026版学生手册主要包含哪些内容？"
+  },
+  {
+   "id": "q47",
+   "topic_id": "rules",
+   "topic": "规章制度与信息公开",
+   "keyword": "年度报告",
+   "question": "学校信息公开年度报告在哪里查看？"
+  },
+  {
+   "id": "q48",
+   "topic_id": "grad_edu",
+   "topic": "研究生培养",
+   "keyword": "开题",
+   "question": "研究生开题报告一般在什么时候，有什么要求？"
+  },
+  {
+   "id": "q49",
+   "topic_id": "grad_edu",
+   "topic": "研究生培养",
+   "keyword": "学位论文盲审",
+   "question": "硕士学位论文盲审的比例和流程是怎样的？"
+  },
+  {
+   "id": "q50",
+   "topic_id": "grad_edu",
+   "topic": "研究生培养",
+   "keyword": "导师",
+   "question": "研究生导师怎么选，什么时候选导师？"
+  }
+ ]
+}

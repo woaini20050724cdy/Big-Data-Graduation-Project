@@ -89,6 +89,14 @@ export interface Health {
   index_version: string
   dense_ok: boolean
   index_error: string | null
+  index_building?: boolean
+  index_building_info?: {
+    source?: string
+    script?: string
+    started_at?: string
+    progress?: string | number
+    job_id?: string
+  }
   backend: { mode: string; backend: string; chain: HealthChainItem[] }
   cache: { size: number; hits: number; misses: number }
   warnings: string[]
@@ -150,3 +158,70 @@ export interface UsageRow {
   completion_tokens: number
 }
 
+
+export interface CrawlProfile {
+  id: string
+  name: string
+  description?: string
+  keywords: string[]
+  hosts: string[]
+  seed_urls?: string[]
+  exclude?: string[]
+  max_depth?: number
+  max_pages?: number
+  download_files?: boolean
+  priority?: string
+}
+
+export interface CrawlRecommended {
+  keyword: string
+  profile_id?: string
+  profile_name?: string
+  reason?: string
+}
+
+export interface CrawlCandidate {
+  url: string
+  kind: string
+  hits: string[]
+  anchor?: string
+  score: number
+  existing?: boolean
+}
+
+export interface CrawlDiscoverResult {
+  stats: {
+    scanned_pages: number
+    page_candidates: number
+    file_candidates: number
+    selected_pages: number
+    selected_files: number
+    by_keyword?: Record<string, Record<string, number>>
+  }
+  keywords: { keyword: string; profile_id?: string }[]
+  hosts: string[]
+  preview: { pages: CrawlCandidate[]; files: CrawlCandidate[] }
+}
+
+export interface CrawlRunSummary {
+  run_id: string
+  started_at?: string
+  finished_at?: string
+  elapsed_s?: number
+  profiles?: string[]
+  keywords?: string[]
+  discover_only?: boolean
+  pages_ok?: number
+  files_ok?: number
+  pages_rejected?: number
+  files_rejected?: number
+  failures?: number
+  chunks_before?: number
+  chunks_after?: number
+  report_md?: string
+  error?: string | null
+  plan?: { stats?: Record<string, unknown>; keywords?: { keyword: string }[]; profiles?: string[]; hosts?: string[] }
+  fetch?: { pages_ok?: number; files_ok?: number; pages_rejected?: number; files_rejected?: number; failures?: unknown[] }
+  index?: { ran?: boolean; chunks_before?: number; chunks_after?: number; rc?: number }
+  audit?: { ran?: boolean; rc?: number; report?: string }
+}

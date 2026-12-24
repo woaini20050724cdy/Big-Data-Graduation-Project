@@ -215,8 +215,8 @@ def build_feedback(rows, summary):
     oos_fail = [r for r in oos if r["status"] != "PASS"]
     if oos_fail:
         fb.append(
-            f"越界问题 {len(oos_fail)}/{len(oos)} 未正确拒答：检查 config.SCORE_THRESHOLD 与 "
-            "BM25_MIN_THRESHOLD，并确认系统提示词第 5 条（超出范围只回固定话术）生效。")
+            f"越界问题 {len(oos_fail)}/{len(oos)} 未正确拒答：检查 config.GATE_MIN_COVERAGE "
+            "覆盖率门控（core_terms 是否把越界词判成已覆盖），并确认系统提示词第 5 条（超出范围只回固定话术）生效。")
     elif oos:
         fb.append("越界问题均能正确拒答，阈值与提示词有效。")
 

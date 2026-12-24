@@ -69,6 +69,13 @@ DOMAIN_CATEGORY = {
     "zbb.njupt.edu.cn": "招标",
     "gonghui.njupt.edu.cn": "工会",
     "llxx.njupt.edu.cn": "理论学习",
+    # 外部权威源（REQ-10/11：L2—L4，采集默认关闭，见 config.SOURCE_SITES）
+    "jseea.cn": "招生数据",
+    "gaokao.chsi.com.cn": "招生数据",
+    "chsi.com.cn": "招生数据",
+    "ncss.cn": "就业数据",
+    "stats.moe.gov.cn": "教育统计",
+    "moe.gov.cn": "教育统计",
 }
 
 

@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-24",
+  "description": "离线关键词补采主题包：keywords 命中页面/附件；hosts 限定目标站点；seed_urls 为栏目入口；exclude 命中的标题/链接跳过。",
+  "profiles": [
+    {
+      "id": "tuimian",
+      "name": "推免 / 保研",
+      "description": "推免办法、名额分配、拟录取统计、学院推免方案",
+      "keywords": ["推免", "推荐免试", "保研", "推免生", "拟录取推免", "推免名额", "直博生", "免试攻读"],
+      "hosts": ["jwc.njupt.edu.cn", "yzb.njupt.edu.cn", "pg.njupt.edu.cn", "*.njupt.edu.cn"],
+      "seed_urls": [
+        "https://jwc.njupt.edu.cn/1536",
+        "https://yzb.njupt.edu.cn/7799/list.htm",
+        "https://yzb.njupt.edu.cn/7800/list.htm"
+      ],
+      "exclude": ["夏令营", "暑期学校", "优秀大学生"],
+      "max_depth": 2,
+      "max_pages": 120,
+      "download_files": true,
+      "priority": "high"
+    },
+    {
+      "id": "employment",
+      "name": "就业质量与毕业生",
+      "description": "就业质量年度报告、毕业生人数、就业率/升学率",
+      "keywords": ["就业质量", "毕业生人数", "毕业生就业", "就业率", "升学率", "就业质量年度报告", "生源信息"],
+      "hosts": ["job.njupt.edu.cn", "xxgk.njupt.edu.cn", "www.njupt.edu.cn", "pg.njupt.edu.cn"],
+      "seed_urls": [
+        "https://job.njupt.edu.cn/",
+        "https://xxgk.njupt.edu.cn/"
+      ],
+      "exclude": ["招聘会", "宣讲会", "双选会", "岗位"],
+      "max_depth": 2,
+      "max_pages": 120,
+      "download_files": true,
+      "priority": "high"
+    },
+    {
+      "id": "aid",
+      "name": "奖助学金与公示",
+      "description": "国家奖学金/励志奖学金/助学金/助学贷款/困难认定/综测",
+      "keywords": ["奖学金", "助学金", "助学贷款", "困难认定", "评奖评优", "国家奖学金", "国家励志奖学金", "综合素质测评"],
+      "hosts": ["xsc.njupt.edu.cn", "ygb.njupt.edu.cn", "gzzd.njupt.edu.cn", "jwc.njupt.edu.cn"],
+      "seed_urls": [
+        "https://xsc.njupt.edu.cn/1154/list.htm",
+        "https://ygb.njupt.edu.cn/"
+      ],
+      "exclude": ["表彰大会", "晚会", "优秀学子宣讲"],
+      "max_depth": 2,
+      "max_pages": 150,
+      "download_files": true,
+      "priority": "high"
+    },
+    {
+      "id": "transfer",
+      "name": "转专业 / 学籍 / 考试",
+      "description": "转专业办法、学籍管理、缓考重修、选课、辅修",
+      "keywords": ["转专业", "学籍管理", "缓考", "重修", "选课", "辅修", "双学位", "学业预警", "休学", "复学"],
+      "hosts": ["jwc.njupt.edu.cn", "gzzd.njupt.edu.cn"],
+      "seed_urls": [
+        "https://jwc.njupt.edu.cn/1502/list.htm",
+        "https://jwc.njupt.edu.cn/1503/list.htm"
+      ],
+      "exclude": ["教学改革", "课题申报", "教学成果奖"],
+      "max_depth": 2,
+      "max_pages": 120,
+      "download_files": true,
+      "priority": "medium"
+    },
+    {
+      "id": "campus_life",
+      "name": "公寓 / 后勤 / 校车 / 校医院",
+      "description": "宿舍与食堂、班车时刻、校医院与医保、水电报修、校园地图",
+      "keywords": ["宿舍", "食堂", "校车", "班车", "校医院", "门诊", "医保", "澡堂", "洗浴", "报修", "校园地图", "水电"],
+      "hosts": ["hqc.njupt.edu.cn", "bwc.njupt.edu.cn", "www.njupt.edu.cn", "xyy.njupt.edu.cn", "fwlc.njupt.edu.cn"],
+      "seed_urls": [
+        "https://hqc.njupt.edu.cn/",
+        "https://www.njupt.edu.cn/17230/list.htm",
+        "https://bwc.njupt.edu.cn/"
+      ],
+      "exclude": ["招标", "中标", "采购公告", "疫情防控"],
+      "max_depth": 2,
+      "max_pages": 120,
+      "download_files": true,
+      "priority": "medium"
+    },
+    {
+      "id": "international",
+      "name": "国际交流与交换",
+      "description": "交换项目、海外访学、暑期学校、留学基金委项目",
+      "keywords": ["交换", "访学", "国际交流", "留学", "海外", "暑期学校", "交换生", "中外合作"],
+      "hosts": ["gjjl.njupt.edu.cn", "exchange.njupt.edu.cn", "jwc.njupt.edu.cn", "pg.njupt.edu.cn"],
+      "seed_urls": [
+        "https://gjjl.njupt.edu.cn/",
+        "https://jwc.njupt.edu.cn/1555/list.htm"
+      ],
+      "exclude": ["留学生招生", "孔子学院"],
+      "max_depth": 2,
+      "max_pages": 80,
+      "download_files": true,
+      "priority": "medium"
+    },
+    {
+      "id": "labs",
+      "name": "实验室与教学平台",
+      "description": "实验教学中心、示范中心、实验室安全、设备管理",
+      "keywords": ["实验教学中心", "实验中心", "示范中心", "实验教学部", "实验室", "设备处", "平台建设"],
+      "hosts": ["jwc.njupt.edu.cn", "www.njupt.edu.cn", "gjs.njupt.edu.cn", "*.njupt.edu.cn"],
+      "seed_urls": ["https://jwc.njupt.edu.cn/", "https://www.njupt.edu.cn/"],
+      "exclude": ["招标", "采购"],
+      "max_depth": 2,
+      "max_pages": 80,
+      "download_files": false,
+      "priority": "medium"
+    },
+    {
+      "id": "colleges",
+      "name": "学院简介与人数",
+      "description": "各学院简介/在校生规模/师资队伍/系所设置",
+      "keywords": ["学院简介", "学院概况", "在校生", "教职工", "师资队伍", "系所设置", "专业设置"],
+      "hosts": ["*.njupt.edu.cn"],
+      "seed_urls": [
+        "https://www.njupt.edu.cn/",
+        "https://yzb.njupt.edu.cn/7816/list.htm"
+      ],
+      "exclude": ["招聘", "人才引进", "夏令营"],
+      "max_depth": 1,
+      "max_pages": 200,
+      "download_files": false,
+      "priority": "medium"
+    },
+    {
+      "id": "admission",
+      "name": "招生章程与计划",
+      "description": "本科/研究生招生章程、招生计划、综合评价、选科要求",
+      "keywords": ["招生章程", "招生计划", "综合评价", "招生简章", "选考科目", "本科招生", "录取规则"],
+      "hosts": ["zs.njupt.edu.cn", "yzb.njupt.edu.cn"],
+      "seed_urls": [
+        "https://zs.njupt.edu.cn/2562/list.htm",
+        "https://yzb.njupt.edu.cn/"
+      ],
+      "exclude": ["录取通知书", "招生宣传片", "招生咨询会"],
+      "max_depth": 2,
+      "max_pages": 100,
+      "download_files": true,
+      "priority": "medium"
+    },
+    {
+      "id": "disclosure",
+      "name": "信息公开与年度报告",
+      "description": "信息公开报告、本科教学质量报告、预决算、收费标准",
+      "keywords": ["信息公开", "教学质量报告", "年度报告", "收费标准", "预算", "决算", "章程"],
+      "hosts": ["xxgk.njupt.edu.cn", "jwc.njupt.edu.cn", "cwc.njupt.edu.cn"],
+      "seed_urls": [
+        "https://xxgk.njupt.edu.cn/",
+        "https://cwc.njupt.edu.cn/"
+      ],
+      "exclude": ["招标", "采购"],
+      "max_depth": 2,
+      "max_pages": 80,
+      "download_files": true,
+      "priority": "medium"
+    }
+  ]
+}

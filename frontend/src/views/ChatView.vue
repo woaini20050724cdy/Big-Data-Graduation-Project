@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import ConversationSidebar from '../components/ConversationSidebar.vue'
 import MessageList from '../components/MessageList.vue'
@@ -16,10 +16,21 @@ const drawer = ref(false)
 const drawerSources = ref<Source[]>([])
 const activeSource = ref(0)
 
+// 索引构建提示的补充信息（开始时间 / 后台任务进度），没有则只显示主提示
+const buildingDetail = computed(() => {
+  const info = health.data?.index_building_info
+  const bits: string[] = []
+  if (info?.started_at) bits.push(`开始于 ${String(info.started_at).slice(11, 16)}`)
+  const p = Number(info?.progress)
+  if (Number.isFinite(p) && p > 0 && p < 100) bits.push(`进度 ${Math.round(p)}%`)
+  return bits.length ? `（${bits.join(' · ')}）` : ''
+})
+
 function send(): void {
   const q = draft.value.trim()
   if (!q || chat.streaming) return
   draft.value = ''
+  void health.refresh()
   chat.ask(q)
 }
 
@@ -65,10 +76,16 @@ onMounted(async () => {
         <div class="title">{{ chat.currentTitle }}</div>
         <div class="head-right">
           <span v-if="health.data" class="muted small">
-            索引 {{ health.data.index_size }} 条 · {{ health.data.index_version || '-' }}
+            <template v-if="health.indexBuilding">索引更新中…</template>
+            <template v-else>索引 {{ health.data.index_size }} 条 · {{ health.data.index_version || '-' }}</template>
           </span>
         </div>
       </header>
+
+      <div v-if="health.indexBuilding" class="index-building-bar" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>索引构建中{{ buildingDetail }}：新资料正在入库，期间回答可能基于旧索引或提示资料不足，构建完成后自动生效。</span>
+      </div>
 
       <MessageList
         :messages="chat.messages"

@@ -119,6 +119,48 @@ class RetrievalService:
                 if all(t in (doc.get("title") or "") for t in terms)]
         return [(doc, 0.95) for doc in hits[:limit]]
 
+    def scan_titles_any(self, any_of, limit: int = 40):
+        """标题扫描（任一匹配）：按标题找统计/人数这类正文是表格的页面。"""
+        terms = [t for t in (any_of or []) if t]
+        if not terms:
+            return []
+        ret = self._load()
+        hits = []
+        for doc in ret.docs:
+            title = doc.get("title") or ""
+            if any(t in title for t in terms):
+                hits.append((doc, 0.9))
+                if len(hits) >= limit:
+                    break
+        return hits
+
+    # ---------------- R1 小检索→大上下文（邻域回捞） ----------------
+    def neighbors(self, doc: dict, radius: int = 2, exclude_ids=None):
+        """按 (url, chunk_index) 回捞同一文档的相邻块（Parent Document / Small-to-Big）。
+
+        小块保证检索命中精度，命中后把所在章节邻域一起送给模型，避免条款被切断。
+        """
+        url = doc.get("url") or ""
+        try:
+            ci = int(doc.get("chunk_index") or 0)
+        except (TypeError, ValueError):
+            ci = 0
+        ret = self._load()
+        cache = getattr(self, "_url_index", None)
+        if cache is None or getattr(self, "_url_index_ver", None) != self.index_version:
+            idx: dict[str, list] = {}
+            for d in ret.docs:
+                idx.setdefault(d.get("url") or "", []).append(d)
+            self._url_index = idx
+            self._url_index_ver = self.index_version
+            cache = idx
+        exclude_ids = exclude_ids or set()
+        out = [d for d in cache.get(url, [])
+               if d.get("id") not in exclude_ids
+               and abs(int(d.get("chunk_index") or 0) - ci) <= radius]
+        out.sort(key=lambda d: abs(int(d.get("chunk_index") or 0) - ci))
+        return out
+
     # ---------------- 运维 ----------------
     async def reload(self):
         """重建索引后热替换（旧引用仍然服务到替换完成）。"""

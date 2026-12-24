@@ -171,6 +171,27 @@ export const useChatStore = defineStore('chat', () => {
     await loadConversations()
   }
 
+  /** 批量删除会话；当前会话被删时回到新对话。返回实际删除数。 */
+  async function deleteConversations(ids: string[]): Promise<number> {
+    if (!ids.length) return 0
+    const res = await postJSON<{ ok: boolean; deleted: number }>(
+      '/api/conversations/batch-delete', { ids },
+    )
+    if (currentId.value && ids.includes(currentId.value)) newChat()
+    await loadConversations()
+    return res.deleted
+  }
+
+  /** 清空全部会话历史（后端要求显式 confirm）。返回删除数。 */
+  async function clearConversations(): Promise<number> {
+    const res = await http<{ ok: boolean; deleted: number }>(
+      '/api/conversations?confirm=true', { method: 'DELETE' },
+    )
+    newChat()
+    await loadConversations()
+    return res.deleted
+  }
+
   /** 新建空会话并立即选中（用于"新建对话"按钮的显式落库版本）。 */
   async function createConversation(title = '新对话'): Promise<void> {
     const conv = await postJSON<Conversation>('/api/conversations', { title })
@@ -182,6 +203,7 @@ export const useChatStore = defineStore('chat', () => {
   return {
     conversations, keyword, currentId, currentTitle, messages, streaming, loadingTurns,
     loadConversations, newChat, openConversation, ask, stop, retry,
-    renameConversation, deleteConversation, createConversation,
+    renameConversation, deleteConversation, deleteConversations, clearConversations,
+    createConversation,
   }
 })

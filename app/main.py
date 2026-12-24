@@ -78,6 +78,17 @@ def create_app() -> FastAPI:
     app = FastAPI(title="南京邮电大学校园信息问答", version=APP_VERSION, lifespan=lifespan,
                   docs_url=None, redoc_url=None)
 
+    @app.middleware("http")
+    async def _no_cache_html(request, call_next):
+        """HTML 入口不缓存：前端重新构建后浏览器总能拿到新的资源哈希，避免旧界面残留。"""
+        resp = await call_next(request)
+        path = request.url.path
+        if path in ("/", "/index.html") or path.endswith(".html"):
+            resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+            resp.headers["Pragma"] = "no-cache"
+            resp.headers["Expires"] = "0"
+        return resp
+
     @app.get("/docs", include_in_schema=False)
     async def _docs() -> HTMLResponse:
         return get_swagger_ui_html(
@@ -132,6 +143,14 @@ def create_app() -> FastAPI:
     web = BASE_DIR / "app" / "web"
     if dist.exists():
         app.mount("/", StaticFiles(directory=str(dist), html=True), name="frontend")
+        try:
+            import re as _re
+            _html = (dist / "index.html").read_text(encoding="utf-8")
+            _m = _re.search(r"assets/(index-[A-Za-z0-9_-]+\.js)", _html)
+            log.info("前端挂载：frontend/dist（%s，index.html 禁止缓存）",
+                     _m.group(1) if _m else "index.html")
+        except Exception:  # noqa: BLE001
+            log.info("前端挂载：frontend/dist")
     elif (web / "index.html").exists():
         app.mount("/web", StaticFiles(directory=str(web), html=True), name="web")
 

@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     api_timeout: float = 30.0
     api_max_retries: int = 2
     api_concurrency: int = 4
+    # 对百炼兼容模式下的推理型模型关闭“思考”（enable_thinking=false）：
+    # 否则 reasoning 会吃掉 max_tokens 预算导致 content 为空（实测 deepseek-v4.1-flash 700 token 全为 reasoning）
+    api_disable_thinking: bool = True
 
     # ① 阿里云百炼（免费额度优先）
     bailian_base_url: str = PROVIDER_DEFAULTS["bailian"]["base_url"]
@@ -107,8 +110,7 @@ class Settings(BaseSettings):
     # ---------------- 检索（沿用现有取值） ----------------
     retrieve_top_k: int = 3
     dense_weight: float = 0.6
-    score_threshold: float = 0.32
-    # 相关性门控：核心词在候选块中的覆盖率下限（dense 绝对阈值对中文长句无区分度）
+    # 相关性门控：核心词在候选块中的覆盖率下限（dense 绝对阈值对中文长句无区分度，已废弃）
     gate_min_coverage: float = 0.6
     embed_threads: int = 2
 
@@ -118,6 +120,9 @@ class Settings(BaseSettings):
     llm_timeout: float = 40.0
     intent_mode: Literal["rule", "hybrid", "llm"] = "rule"
     max_question_chars: int = 500
+    # 答案缓存：容量与 TTL（秒）；索引/结构化数据/后端任一变化都会自动换 key
+    answer_cache_maxsize: int = 256
+    answer_cache_ttl_s: float = 3600.0
 
     # ---------------- 服务 ----------------
     host: str = "0.0.0.0"
@@ -182,7 +187,7 @@ class Settings(BaseSettings):
         config.LLM_TIMEOUT = self.llm_timeout
         config.RETRIEVE_TOP_K = self.retrieve_top_k
         config.DENSE_WEIGHT = self.dense_weight
-        config.SCORE_THRESHOLD = self.score_threshold
+        config.GATE_MIN_COVERAGE = self.gate_min_coverage
         config.INTENT_MODE = self.intent_mode
 
 

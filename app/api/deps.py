@@ -11,7 +11,9 @@ from app.services.rag_service import RAGService
 from app.services.retrieval_service import RetrievalService
 
 _bootstrapped = False
-_answer_cache = AnswerCache()
+_settings = get_settings()
+_answer_cache = AnswerCache(maxsize=_settings.answer_cache_maxsize,
+                            ttl_s=_settings.answer_cache_ttl_s)
 
 
 def bootstrap() -> None:

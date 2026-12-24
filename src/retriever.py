@@ -20,10 +20,25 @@ try:
     import jieba
     for w in ["南京邮电大学", "南邮", "综合评价", "招生章程", "生师比", "教务处",
               "图书馆", "本科教学", "专任教师", "外聘教师", "折合教师", "学费",
-              "住宿费", "实验教学中心", "录取", "专业", "学院", "校区"]:
+              "住宿费", "实验教学中心", "录取", "专业", "学院", "校区",
+              # 学生制度/政策领域词：避免“转专业”“综测”等被 jieba 切碎导致门控误拒
+              "转专业", "学籍异动", "缓考", "重修", "补考", "免修", "推免", "保研",
+              "综测", "综合素质测评", "德育考评", "智育测评", "奖助", "评优",
+              "奖学金", "助学金", "学业奖学金", "国家奖学金", "励志奖学金",
+              "助学贷款", "勤工助学", "绿色通道", "困难认定", "困难补助",
+              "学分认定", "选课", "学分", "实验楼", "示范中心", "一流本科专业",
+              "学生手册", "学籍管理", "学位授予", "违纪处分", "转专业管理办法"]:
         jieba.add_word(w)
 except ImportError:
     jieba = None
+
+
+def embed_text(doc: dict) -> str:
+    """稠密编码输入：标题 + 正文。标题常含主题与年份（统计/名单/办法），
+    正文往往只有表格数字，不拼标题时这类页面向量得分极低、检索不到。"""
+    title = (doc.get("title") or "").strip()
+    body = doc.get("text") or ""
+    return (title + "\n" + body).strip() if title and title not in body[:40] else body
 
 
 def tokenize(text: str):
@@ -53,6 +68,8 @@ _SYNONYMS = {
     "时候": ["时间", "年份"],
     "在哪": ["哪里", "地址", "位置", "校区"],
     "多少": ["几人", "数量", "几个"],
+    "保研": ["推免", "推荐免试", "免试攻读"],
+    "推免": ["推荐免试", "免试攻读", "推免生"],
 }
 
 
@@ -75,12 +92,44 @@ def normalize_query(query: str) -> str:
     return q
 
 
+# 口语/简称别名 → 官方用词（dense 与 BM25 同步归一；如 保研→推免/推荐免试）
+_ALIASES = (
+    ("保研", "推免 推荐免试"),
+    ("综测", "综合素质测评"),
+    ("大创", "大学生创新创业训练计划"),
+)
+
+
+def alias_query(query: str) -> str:
+    """别名归一查询（供稠密编码与 BM25 共用）：原词保留，后接官方同义表述。"""
+    q = query or ""
+    extra = []
+    for a, f in _ALIASES:
+        if a in q:
+            for w in f.split():
+                if w not in q and w not in extra:
+                    extra.append(w)
+    return (q + " " + " ".join(extra)).strip() if extra else q
+
+
+# “是什么/介绍/怎么样”会被扩成“简介/概况”，但制度类问题（条件/流程/名额…）不应扩：
+# 否则 BM25 把“学院简介/学校简介”顶到最前，压掉真正的办法/名单页。
+_OVERVIEW_SYN_KEYS = {"是什么", "怎么样", "介绍", "简单说说"}
+_OVERVIEW_STOP = ("条件", "流程", "规定", "办法", "政策", "标准", "名额", "名单", "人数",
+                  "多少", "时间", "材料", "申请", "要求", "怎么", "如何", "哪些", "程序",
+                  "比例", "资格", "评审", "测评", "认定", "统计", "分数", "计划")
+
+
 def expand_query(query: str) -> str:
     """对问题做主语补全 + 同义词扩展，返回扩展后的查询串（用于检索）。"""
     query = normalize_query(query)
+    query = alias_query(query)
+    skip_overview = any(k in query for k in _OVERVIEW_STOP)
     extra = []
     for k, syns in _SYNONYMS.items():
         if k in query:
+            if k in _OVERVIEW_SYN_KEYS and skip_overview:
+                continue
             for s in syns:
                 if s not in query and s not in extra:
                     extra.append(s)
@@ -139,8 +188,10 @@ class Retriever:
     # ---------- 构建 ----------
     def build(self, docs, embedder=None, progress=None):
         self.docs = docs
-        texts = [d["text"] for d in docs]
-        corpus_tokens = [tokenize(t) for t in texts]
+        texts = [embed_text(d) for d in docs]
+        # BM25 语料含标题：办法/统计/名单类问题常靠标题命中（正文多是表格与数字）
+        corpus_tokens = [tokenize((d.get("title") or "") + " " + (d.get("text") or ""))
+                         for d in docs]
 
         # BM25
         self.bm25 = BM25(corpus_tokens)
@@ -216,7 +267,7 @@ class Retriever:
         bm25_norm = _normalize(bm25_scores)
 
         if self.faiss_index is not None and self.emb is not None:
-            qv = self.emb.encode_queries([query])[0:1]
+            qv = self.emb.encode_queries([normalize_query(alias_query(query))])[0:1]
             k = min(n, config.RETRIEVE_CANDIDATES)
             dense_scores, dense_indices = self.faiss_index.search(qv, k)
             full_dense = np.zeros(n, dtype="float32")
@@ -230,6 +281,21 @@ class Retriever:
 
         fused = config.DENSE_WEIGHT * dense_norm + (1 - config.DENSE_WEIGHT) * bm25_norm
 
+        # 标题命中加权：办法/统计/名单类页面主题全在标题里（正文多是表格/数字），
+        # 仅靠正文 BM25 会被长文政策压住；按查询实词在标题中的命中数小幅加分。
+        _title_stop = {"的", "了", "是", "和", "与", "在", "有", "多少", "什么", "怎么",
+                       "如何", "哪些", "吗", "呢", "年", "人", "个", "几", "介绍", "是什么",
+                       "怎么样", "简单说说", "几人", "数量", "几个"}
+        q_title_terms = {t for t in qtokens if len(t) >= 2 and t not in _title_stop}
+        if q_title_terms:
+            for i, d in enumerate(self.docs):
+                title = d.get("title") or ""
+                if not title:
+                    continue
+                hit = sum(1 for t in q_title_terms if t in title)
+                if hit:
+                    fused[i] += min(hit, 4) * 0.08
+
         # 概述类模糊问题（简介/介绍/是什么/怎么样），且主体是学校时：
         # 把“学校简介/概况”页排到最前，避免被“南邮”命中的校歌/新闻页带偏。
         # 但若问题里带有明确主题词（校训/校区/招生...），说明是具体问题，不能强路由。
@@ -237,9 +303,15 @@ class Retriever:
                   "学生", "图书", "就业", "考研", "章程", "录取", "分数", "计划",
                   "宿舍", "食堂", "课程", "教务", "实验", "学院", "校长", "领导",
                   "排名", "地址", "电话", "邮箱", "精神", "校歌", "校徽", "类型")
+        # “推免的条件和流程是什么”不是“学校是什么”：制度/办事类实词出现时不做概述路由
+        _detail = ("条件", "流程", "规定", "办法", "政策", "名额", "名单", "人数", "多少",
+                   "时间", "材料", "申请", "要求", "怎么", "如何", "哪些", "程序", "比例",
+                   "资格", "评审", "测评", "认定", "统计", "分数", "推免", "保研", "转专业",
+                   "奖学金", "助学金", "选课", "学籍")
         _overview = (any(m in query for m in
                          ("是什么", "介绍", "怎么样", "概况", "简介", "简单说说", "简单介绍"))
-                     and not any(t in query for t in _topic))
+                     and not any(t in query for t in _topic)
+                     and not any(t in query for t in _detail))
         _about_school = any(k in query for k in ("南邮", "南京邮电大学", "学校", "我校", "贵校"))
         if _overview and _about_school:
             hi = float(fused.max()) + 0.05

@@ -57,10 +57,11 @@ RETRIEVE_CANDIDATES = 20  # 两路召回后融合的候选数
 CHUNK_SIZE = 420          # 分块长度（字符）
 CHUNK_OVERLAP = 80        # 相邻块重叠（字符）
 DENSE_WEIGHT = 0.6        # 混合检索中稠密向量的权重（BM25 占 0.4）
-SCORE_THRESHOLD = 0.32    # 原始稠密余弦相似度低于此值判“信息不足”（放宽后让边界问题也能作答）
-BM25_MIN_THRESHOLD = 0.28  # 仅 BM25 检索时（词向量不可用）的“信息不足”阈值
+# REQ-01：废弃绝对分数阈值（SCORE_THRESHOLD/BM25_MIN_THRESHOLD）——dense 余弦对中文长句
+# 几乎没有区分度（无关问题也能到 0.68）。统一用「核心词覆盖率」门控。
+GATE_MIN_COVERAGE = 0.6   # 问题核心词在候选块中的覆盖率下限（判别题放宽到 0.5）
 SHOW_LOCAL_SOURCE = True   # 附件来源显示本地文件路径（而非网页 URL）
-INTENT_MODE = "hybrid"     # 意图路由模式：rule（纯规则）/ hybrid（规则优先+LLM兜底）/ llm（LLM优先）
+INTENT_MODE = "rule"       # 意图路由模式：rule（纯规则，线上默认）/ hybrid（规则+LLM兜底）/ llm；由 settings.intent_mode 启动时覆盖
 
 # ---------------- 对话历史 ----------------
 # 路径已在文件顶部统一定义（RUNTIME_DIR 下），此处只保留行为参数
@@ -107,3 +108,44 @@ SEED_URLS = [
     # 本科教学评估 / 质量报告
     ("https://pg.njupt.edu.cn/", "本科教学"),
 ]
+
+# ---------------- 多源采集（REQ-10/11/15） ----------------
+# 数据源分层：L1 学校官网 > L2 省考试院 > L3 阳光高考 > L4 新职业网 > L5 其他。
+# 冲突仲裁按层级优先；外部源默认关闭（enabled=False），按需显式开启，
+# 且强制 robots 检查、限速 ≥1.0s、单站 ≤20 页、配额日志、失败隔离。
+SOURCE_SITES = [
+    {"domain": "njupt.edu.cn", "name": "南京邮电大学官网", "level": "L1",
+     "category": "学校官方", "enabled": True,
+     "max_pages": CRAWL_MAX_PAGES, "delay": CRAWL_DELAY,
+     "seeds": SEED_URLS, "link_keywords": []},
+    {"domain": "jseea.cn", "name": "江苏省教育考试院", "level": "L2",
+     "category": "招生数据", "enabled": False,
+     "max_pages": 20, "delay": 1.5,
+     "seeds": [("https://www.jseea.cn/", "招生数据")],
+     "link_keywords": ["录取", "分数线", "投档", "普通高考", "本科"]},
+    {"domain": "gaokao.chsi.com.cn", "name": "阳光高考", "level": "L3",
+     "category": "招生数据", "enabled": False,
+     "max_pages": 20, "delay": 1.5,
+     "seeds": [("https://gaokao.chsi.com.cn/", "招生数据")],
+     "link_keywords": ["南京邮电", "分数线", "录取", "院校库"]},
+    {"domain": "ncss.cn", "name": "全国高校毕业生生源信息网", "level": "L4",
+     "category": "就业数据", "enabled": False,
+     "max_pages": 20, "delay": 1.5,
+     "seeds": [("https://www.ncss.cn/", "就业数据")],
+     "link_keywords": ["生源", "毕业生", "南京邮电", "就业质量"]},
+]
+
+
+def source_level_of(url: str) -> str:
+    """按 SOURCE_SITES 判定 URL 的权威层级（未收录域 → L5）。"""
+    from urllib.parse import urlparse
+    host = (urlparse(url or "").hostname or "").lower()
+    for s in SOURCE_SITES:
+        if host == s["domain"] or host.endswith("." + s["domain"]):
+            return s["level"]
+    return "L5"
+
+
+def enabled_source_domains() -> tuple:
+    """当前启用采集的域名列表（供爬虫限域）。"""
+    return tuple(s["domain"] for s in SOURCE_SITES if s.get("enabled"))

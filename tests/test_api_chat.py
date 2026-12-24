@@ -55,6 +55,24 @@ def test_health_degraded_without_index():
     assert any(w.startswith("index_missing") for w in body["warnings"])
 
 
+def test_batch_delete_and_clear_all():
+    ids = [client.post("/api/conversations", json={"title": f"批量{i}"}).json()["id"]
+           for i in range(3)]
+    r = client.post("/api/conversations/batch-delete",
+                    json={"ids": [ids[0], ids[1], "conv_不存在"]})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and body["deleted"] == 2 and body["not_found"] == 1
+    assert client.get(f"/api/conversations/{ids[0]}/turns").status_code == 404
+    # 空 ids 触发参数校验
+    assert client.post("/api/conversations/batch-delete", json={"ids": []}).status_code == 422
+    # 清空全部必须显式确认
+    assert client.delete("/api/conversations").status_code == 400
+    r = client.delete("/api/conversations?confirm=true")
+    assert r.status_code == 200 and r.json()["deleted"] >= 1
+    assert client.get("/api/conversations").json() == []
+
+
 def test_conversation_crud():
     created = client.post("/api/conversations", json={"title": "测试会话"}).json()
     cid = created["id"]
@@ -73,8 +91,10 @@ def test_conversation_crud():
 
 def test_chat_stream_without_index_guides_to_admin():
     cid = client.post("/api/conversations", json={"title": "无索引"}).json()["id"]
+    # 注意：不能用“校训”等结构化直答问题——school_fact 读 processed 正文，不依赖索引。
+    # 这里用必须走检索的问题，验证无索引时的引导提示。
     with client.stream("POST", "/api/chat/stream",
-                       json={"question": "南邮校训是什么？", "conversation_id": cid}) as resp:
+                       json={"question": "图书馆周末开放吗？", "conversation_id": cid}) as resp:
         assert resp.status_code == 200
         raw = "".join(resp.iter_text())
     events = _parse_sse(raw)

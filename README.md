@@ -14,7 +14,7 @@
 | 模块 | 说明 |
 | --- | --- |
 | 数据采集（可选附加） | requests + BeautifulSoup 限域/限深/限页爬取 NJUPT 公开网站，解析 PDF/Word/Excel 附件 |
-| 数据处理 | 正文抽取、清洗、按语义分块（420 字 / 重叠 80 字），保留 URL 与抓取时间 |
+| 数据处理 | 正文抽取、清洗、分块（420 字 / 重叠 80 字）；政策文档按“第X条/一、（一）”条款级切分（带 doc_type/clause_no/生效日期），公示名单与栏目列表页打标供检索降权 |
 | 检索 | **混合检索**：BM25（jieba 分词，自实现）+ 稠密向量（bge-small-zh-v1.5 + faiss）加权融合 |
 | 生成 | 后端抽象 + 降级链：`api`（免费额度）→ `local`（Qwen3-0.6B）→ 抽取式；带引用标注 |
 | Web 前端 | Vue 3 + Vite + TypeScript + Pinia + Element Plus：问答 / 测试评估 / 数据与索引 / 关于 四个页面 |
@@ -103,7 +103,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | --- | --- | --- |
 | 智能问答 | `#/` | 左侧会话列表（新建/搜索/重命名/删除），右侧流式问答；阶段条显示「检索中/生成中」；答案下方显示来源、耗时（总/检索/首字/生成）、复制/重试/有用/无用 |
 | 测试评估 | `#/eval` | 设定样本数与生成长度 → 开始评估（进度、逐题指标、汇总指标卡）→ 历史批次查看 / 停止 / 导出 xlsx |
-| 数据与索引 | `#/admin` | 启动采集/建索引/审计任务，实时日志、索引状态、API 额度用量、最近任务 |
+| 数据与索引 | `#/admin` | 启动全站采集 / 定向补采（主题包+关键词）/ 重建索引任务，候选预览、实时日志、采集结果与历史批次、索引状态、API 额度用量 |
 | 关于 | `#/about` | 数据来源、可答范围、生成方式、**数据出网说明**、责任边界 |
 
 - API 文档：<http://127.0.0.1:8000/docs>
@@ -145,7 +145,7 @@ python scripts/run_data_pipeline.py audit    # 数据完整度 + 索引质量审
 混合检索（BM25 40% + 稠密 60%，faiss 内积） → Top-K 相关分块
    │
    ▼
-置信度不足 → 「暂无法回答该问题」（不强行生成）
+覆盖率门控不足 → 「暂无法回答该问题」（不强行生成）
    │
    ▼
 组装带编号上下文（每条含来源标题与 URL）+ 提示注入防护
@@ -157,7 +157,7 @@ python scripts/run_data_pipeline.py audit    # 数据完整度 + 索引质量审
 流式增量 → 忠实度软校验（只追加、不变短）→ 答案 + [1][2] 引用 + 来源列表
 ```
 
-**信息不足处理**：最高检索相似度低于 `NJUPT_SCORE_THRESHOLD`（默认 0.32）时直接返回「暂无法回答」，避免幻觉。
+**信息不足处理**：问题核心词在候选块中的覆盖率低于 `NJUPT_GATE_MIN_COVERAGE`（默认 0.6，判别题 0.5）时直接返回「暂无法回答」，避免幻觉。旧的绝对分数阈值（`SCORE_THRESHOLD`/`BM25_MIN_THRESHOLD`）已废弃——dense 余弦对中文长句无区分度。
 
 ## 八、性能与门禁
 
@@ -229,7 +229,11 @@ docker compose -f deploy/docker-compose.yml up -d --build
 ## 十四、回答质量与可信性
 
 - **忠实度软校验**：低置信（实词覆盖不足/数字不在资料）只加注「请以原文为准」；仅 211/985/排名/金额/学费/分数线等高风险事实无据时才拒答；
-- **意图识别与路由**（`src/intent.py`）：meta/oos/calc/table/numeric/list/factual/overview 八类，按意图选数据源与作答策略；
+- **意图识别与路由**（`src/intent.py`）：meta/oos/calc/table/numeric/policy/list/factual/overview 九类（新增 policy 政策解读：逐条列条件/流程/标准，400~800 字），按意图选数据源与作答策略；
+- **政策文档条款级入库**：教务处/学生处/研究生院制度详情页与附件回补（`scripts/fetch_policy_docs.py`、`scripts/backfill_attachments.py`）；检索命中后按 `(url, chunk_index)` 回捞邻域上下文，公示名单/列表页降权；
+- **拒答四段式 + 已知缺口**：结论（缺什么）/已查/可查/建议；`data/structured/coverage_known_gaps.json` 登记资料确无的主题（实验楼栋数、食堂数、各学院人数、桃苑位置等），命中直接短答 + 官方入口，不调模型不拼凑；
+- **推理型模型关闭思考**：百炼兼容模式下默认 `enable_thinking=false`（`NJUPT_API_DISABLE_THINKING`），避免 reasoning 吃满 `max_tokens` 导致正文为空；
+- **条件与缓存一致性**：结构化直答遇到“问 2025 学年、只有 2023-2024 数据”这类跨年条件时返回“未收录该学年”，不再静默用旧学年数据作答；`data/structured/*.json` 变化时进程内缓存自动刷新（`src.structured.ensure_fresh`）；答案缓存 key 含 `索引版本 + 结构化数据版本 + 后端`，并带 TTL（`NJUPT_ANSWER_CACHE_TTL_S`），时间相对问法（今年/最新/目前）与拒答不进缓存；
 - **数值题确定性抽取**：`school_fact` / `numeric_extract` 直接从正文取数，不让小模型猜数字；
 - **结构化查表**：录取人数/分数等先查 xlsx（表库单例缓存，避免每问重复解析）；
 - **噪声块过滤 + 同义扩展**：剔除图片标题/导航类噪声块；`南邮→南京邮电大学`、概述类问题优先「学校简介」；

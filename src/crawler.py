@@ -30,6 +30,18 @@ _SKIP_EXT = (".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg",
 _SKIP_PATHS = ("javascript:", "mailto:", "#", "tel:")
 
 
+_UUIDISH_RE = re.compile(r"^[0-9a-fA-F-]{16,}(\.[A-Za-z0-9]+)?$|^[0-9a-f]{12,}_")
+
+
+def _readable_attachment_title(text: str) -> str:
+    """从附件正文首行推断可读中文标题（替代哈希/UUID 文件名）。"""
+    for line in (text or "").splitlines()[:12]:
+        t = (line or "").strip().strip("#*　 ")
+        if 4 <= len(t) <= 60 and re.search(r"[\u4e00-\u9fff]", t) and not _UUIDISH_RE.match(t):
+            return t
+    return ""
+
+
 def _manifest_key(url: str) -> str:
     """manifest 去重键：http/https 与末尾斜杠视为同一资源。"""
     return (url or "").strip().replace("https://", "http://").rstrip("/")
@@ -56,8 +68,8 @@ def clean_text(html: str) -> str:
     return "\n".join(lines)
 
 
-def normalize_url(base: str, href: str):
-    """规范化链接，返回 (绝对URL, 无碎片URL) 或 None。"""
+def normalize_url(base: str, href: str, allowed=None):
+    """规范化链接，返回 (绝对URL, 无碎片URL) 或 None。allowed 缺省用 config.ALLOWED_DOMAINS。"""
     href = (href or "").strip()
     if not href or href.lower().startswith(_SKIP_PATHS):
         return None
@@ -66,8 +78,8 @@ def normalize_url(base: str, href: str):
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         return None
-    if not any(parsed.netloc.endswith(d) or parsed.netloc == d
-               for d in config.ALLOWED_DOMAINS):
+    domains = allowed if allowed is not None else config.ALLOWED_DOMAINS
+    if not any(parsed.netloc.endswith(d) or parsed.netloc == d for d in domains):
         return None
     if url.lower().endswith(_SKIP_EXT):
         return None
@@ -77,7 +89,7 @@ def normalize_url(base: str, href: str):
 class Crawler:
     """限域限深 BFS 爬虫，可回调进度。"""
 
-    def __init__(self, raw_dir=None, delay=None, timeout=None):
+    def __init__(self, raw_dir=None, delay=None, timeout=None, allowed_domains=None):
         self.raw_dir = raw_dir or config.RAW_DIR
         self.pages_dir = os.path.join(self.raw_dir, "pages")
         self.files_dir = os.path.join(self.raw_dir, "files")
@@ -85,6 +97,9 @@ class Crawler:
         os.makedirs(self.pages_dir, exist_ok=True)
         os.makedirs(self.files_dir, exist_ok=True)
 
+        # 限域：默认仅校内；多源采集（crawl_sources.py）按站点显式传入
+        self.allowed_domains = tuple(allowed_domains) if allowed_domains \
+            else tuple(config.ALLOWED_DOMAINS)
         self.delay = delay if delay is not None else config.CRAWL_DELAY
         self.timeout = timeout if timeout is not None else config.CRAWL_TIMEOUT
         self.session = requests.Session()
@@ -99,6 +114,14 @@ class Crawler:
         self.manifest = []
         self._lock = threading.Lock()
         self._stop = False
+        # 采集质量门禁与任务元数据（关键词补采等调用方通过 extra_meta 注入 run_id/keyword）
+        self.extra_meta: dict = {}
+        self.rejected: list[dict] = []
+        self.stats = {"pages_ok": 0, "pages_rejected": 0, "files_ok": 0, "files_rejected": 0}
+        self.link_filter = None   # 可选：(url, label) -> bool，用于关键词补采只入队相关链接
+        self.quarantine_dir = os.path.join(
+            os.path.dirname(config.BACKUP_DIR), "quarantine",
+            "crawl_" + time.strftime("%Y%m%d"))
         # 附件下载预算（防止附件多的页面卡死）
         self.max_files_per_page = config.CRAWL_MAX_FILES_PER_PAGE
         self.max_files = config.CRAWL_MAX_FILES
@@ -183,21 +206,40 @@ class Crawler:
         except Exception:
             pass
 
+        txt = clean_text(html)
+        # 采集前门禁：空壳/模板页直接拒收（不落盘、不入 manifest），避免事后清理
+        try:
+            from src.preprocess import is_shell_text
+            if is_shell_text(txt):
+                self.rejected.append({"url": url, "reason": "shell_page"})
+                self.stats["pages_rejected"] += 1
+                return False, []
+        except Exception:  # noqa: BLE001
+            pass
+
         # 保存
         h = hashlib.md5(url.encode("utf-8")).hexdigest()[:16]
         html_path = os.path.join(self.pages_dir, f"{h}.html")
         txt_path = os.path.join(self.pages_dir, f"{h}.txt")
+        now_str = time.strftime("%Y-%m-%d %H:%M:%S")
         with self._lock:
             with open(html_path, "w", encoding="utf-8") as f:
                 f.write(html)
             with open(txt_path, "w", encoding="utf-8") as f:
-                f.write(clean_text(html))
-            self.manifest.append({
+                f.write(txt)
+            entry = {
                 "id": h, "url": url, "title": title, "category": category,
                 "type": "html", "depth": depth,
                 "file": os.path.relpath(txt_path, self.raw_dir),
-                "crawled_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            })
+                "crawled_at": now_str,
+                "source_domain": (urlparse(url).hostname or "").lower(),
+                "source_level": config.source_level_of(url),
+                "status": "ok", "quality": "ok", "fetched_at": now_str,
+                "content_hash": hashlib.md5(txt.encode("utf-8")).hexdigest()[:16],
+            }
+            entry.update(self.extra_meta or {})
+            self.manifest.append(entry)
+            self.stats["pages_ok"] += 1
 
         # 抽取链接（同域）+ 下载可公开下载文件
         self._page_files = 0  # 重置单页附件计数
@@ -207,8 +249,15 @@ class Crawler:
             if self._stop:
                 break
             href = a.get("href") or ""
-            u = normalize_url(url, href)
+            u = normalize_url(url, href, allowed=self.allowed_domains)
             if u and u not in links:
+                if self.link_filter is not None:
+                    label = " ".join((a.get_text(" ", strip=True) or "").split())
+                    try:
+                        if not self.link_filter(u, label):
+                            continue
+                    except Exception:  # noqa: BLE001
+                        pass
                 links.append(u)
             # 文件下载链接（受单页/全局预算限制）
             self._handle_file_link(url, href)
@@ -231,7 +280,7 @@ class Crawler:
         if parsed.scheme not in ("http", "https"):
             return
         if not any(parsed.netloc.endswith(d) or parsed.netloc == d
-                   for d in config.ALLOWED_DOMAINS):
+                   for d in self.allowed_domains):
             return
         ext = os.path.splitext(parsed.path)[1].lower()
         if ext in config.DOWNLOAD_EXTS:
@@ -263,20 +312,60 @@ class Crawler:
             with open(dest, "wb") as f:
                 f.write(content)
             text = extract_file_text(dest)
+            ts = (text or "").strip()
+            reason = None
+            if not ts:
+                reason = "empty_text"
+            else:
+                try:
+                    from src.preprocess import _PLACEHOLDER_RE
+                    if _PLACEHOLDER_RE.match(ts):
+                        reason = "parse_placeholder"
+                except Exception:  # noqa: BLE001
+                    pass
+                if any(m in ts[:2000] for m in ("%PDF", "endobj", "PK\x03\x04")):
+                    reason = "binary_as_text"
+            if reason:
+                self._reject_file(dest, url, reason)
+                return
             txt_path = dest + ".txt"
             with open(txt_path, "w", encoding="utf-8") as f:
                 f.write(text)
             self.files_downloaded += 1
             self._page_files += 1
+            self.stats["files_ok"] += 1
+            readable = _readable_attachment_title(text) or name
+            now_str = time.strftime("%Y-%m-%d %H:%M:%S")
             with self._lock:
-                self.manifest.append({
-                    "id": h, "url": url, "title": name, "category": "文件",
+                entry = {
+                    "id": h, "url": url, "title": readable,
+                    "source_title": readable, "file_name": name,
+                    "category": "文件",
                     "type": ext.lstrip("."), "depth": 0,
                     "file": os.path.relpath(txt_path, self.raw_dir),
-                    "crawled_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                })
+                    "crawled_at": now_str,
+                    "source_domain": (urlparse(url).hostname or "").lower(),
+                    "source_level": config.source_level_of(url),
+                    "status": "ok", "quality": "ok", "fetched_at": now_str,
+                    "content_hash": hashlib.md5(text.encode("utf-8")).hexdigest()[:16],
+                }
+                entry.update(self.extra_meta or {})
+                self.manifest.append(entry)
         except Exception as e:
             print(f"[crawler][warn] 下载失败 {url}: {type(e).__name__} {e}")
+
+    def _reject_file(self, dest: str, url: str, reason: str) -> None:
+        """拒收空壳/占位附件：移入隔离区并计数（不写 manifest、不写 txt）。"""
+        import shutil
+        try:
+            qdir = os.path.join(self.quarantine_dir, "files")
+            os.makedirs(qdir, exist_ok=True)
+            shutil.move(dest, os.path.join(qdir, os.path.basename(dest)))
+        except OSError:
+            pass
+        self.rejected.append({"url": url, "reason": reason,
+                              "file": os.path.basename(dest)})
+        self.stats["files_rejected"] += 1
 
     def _save_manifest(self):
         """写 manifest：与已有文件合并去重，避免覆盖历史条目。

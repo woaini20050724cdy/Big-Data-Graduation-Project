@@ -13,6 +13,11 @@ class ConversationPatch(BaseModel):
     title: str = Field(min_length=1, max_length=80)
 
 
+class BatchDeleteIn(BaseModel):
+    """批量删除会话：至少 1 个、至多 500 个 id（去重由存储层处理）。"""
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
 class ConversationOut(BaseModel):
     id: str
     title: str

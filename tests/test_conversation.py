@@ -85,6 +85,30 @@ class ConversationTest(unittest.TestCase):
         self.assertIn(cid, hits)
         C.delete_conversation(cid)
 
+    def test_batch_delete_and_clear(self):
+        ids = [C.create_conversation(f"批量{i}") for i in range(3)]
+        for cid in ids:
+            C.append_turn(cid, "问题？")
+        # 导出文件应随删除一并清理
+        C.export_markdown(ids[0])
+        export_path = os.path.join(config.CONV_EXPORT_DIR, f"{ids[0]}.md")
+        self.assertTrue(os.path.exists(export_path))
+
+        n = C.delete_conversations([ids[0], ids[1], "conv_不存在"])
+        self.assertEqual(n, 2)
+        self.assertIsNone(C.get_conversation(ids[0]))
+        self.assertEqual(C.load_turns(ids[0]), [])  # 级联删除轮次
+        self.assertFalse(os.path.exists(export_path))
+        self.assertIsNotNone(C.get_conversation(ids[2]))
+        # 空列表 / 重复 id
+        self.assertEqual(C.delete_conversations([]), 0)
+        self.assertEqual(C.delete_conversations([ids[2], ids[2]]), 1)
+
+        C.create_conversation("清空前")
+        deleted = C.clear_conversations()
+        self.assertGreaterEqual(deleted, 1)
+        self.assertEqual(C.list_conversations(), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

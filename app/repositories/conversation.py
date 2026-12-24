@@ -81,6 +81,16 @@ def _migrate(conn):
                 if col not in existing:
                     conn.execute(f"ALTER TABLE turns ADD COLUMN {col} {ddl}")
             conn.execute("PRAGMA user_version = 2")
+            ver = 2
+    if ver < 3:
+        # 增量：路由可观测性（意图 / 回答路径 / 门控结果），线上复盘直接可查
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(turns)")}
+        with conn:
+            for col, ddl in (("intent", "TEXT"), ("answer_path", "TEXT"),
+                             ("gate_passed", "INTEGER")):
+                if col not in existing:
+                    conn.execute(f"ALTER TABLE turns ADD COLUMN {col} {ddl}")
+            conn.execute("PRAGMA user_version = 3")
 
 
 def reset_connection():
@@ -136,10 +146,53 @@ def rename_conversation(cid, title):
                             (title[:80], _now(), cid))
 
 
+def _cleanup_export(cid):
+    """删除会话时顺带清理其 Markdown 导出文件（尽力而为，失败不影响删库）。"""
+    try:
+        path = os.path.join(config.CONV_EXPORT_DIR, f"{cid}.md")
+        if os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
 def delete_conversation(cid):
     with _LOCK:
         with _conn():
             _conn().execute("DELETE FROM conversations WHERE id=?", (cid,))
+    _cleanup_export(cid)
+
+
+def delete_conversations(cids):
+    """批量删除会话（单事务，turns 由外键级联删除）。返回实际删除的会话数。"""
+    ids = [c for c in dict.fromkeys(cids or []) if c]
+    if not ids:
+        return 0
+    deleted = 0
+    with _LOCK:
+        conn = _conn()
+        with conn:
+            for i in range(0, len(ids), 200):  # 分批，避免超出 SQL 变量上限
+                batch = ids[i:i + 200]
+                ph = ",".join("?" * len(batch))
+                cur = conn.execute(f"DELETE FROM conversations WHERE id IN ({ph})", batch)
+                deleted += cur.rowcount
+    for cid in ids:
+        _cleanup_export(cid)
+    return deleted
+
+
+def clear_conversations():
+    """清空全部会话历史（含已归档）。返回删除的会话数。"""
+    with _LOCK:
+        conn = _conn()
+        rows = conn.execute("SELECT id FROM conversations").fetchall()
+        with conn:
+            conn.execute("DELETE FROM turns")
+            conn.execute("DELETE FROM conversations")
+    for r in rows:
+        _cleanup_export(r["id"])
+    return len(rows)
 
 
 def search_conversations(keyword):
@@ -197,18 +250,22 @@ def append_turn(cid, question, context_id=None):
 
 def finish_turn(context_id, answer, sources=None, insufficient=False, faithful=True,
                 extractive=False, top_score=None, elapsed_ms=None, cancelled=False,
-                retrieval_ms=None, first_token_ms=None, decode_ms=None, backend=None):
+                retrieval_ms=None, first_token_ms=None, decode_ms=None, backend=None,
+                intent=None, answer_path=None, gate_passed=None):
     status = "cancelled" if cancelled else "done"
     with _LOCK:
         with _conn():
             _conn().execute(
                 "UPDATE turns SET answer=?, sources_json=?, insufficient=?, faithful=?, "
                 "extractive=?, top_score=?, elapsed_ms=?, status=?, "
-                "retrieval_ms=?, first_token_ms=?, decode_ms=?, backend=? WHERE id=?",
+                "retrieval_ms=?, first_token_ms=?, decode_ms=?, backend=?, "
+                "intent=?, answer_path=?, gate_passed=? WHERE id=?",
                 (answer or "", json.dumps(sources or [], ensure_ascii=False),
                  int(bool(insufficient)), int(bool(faithful)), int(bool(extractive)),
                  top_score, elapsed_ms, status,
-                 retrieval_ms, first_token_ms, decode_ms, backend, context_id))
+                 retrieval_ms, first_token_ms, decode_ms, backend,
+                 str(intent or ""), str(answer_path or ""),
+                 None if gate_passed is None else int(bool(gate_passed)), context_id))
 
 
 def fail_turn(context_id, error):
