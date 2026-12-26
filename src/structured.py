@@ -477,8 +477,179 @@ def _missing_hit(tables, prov, year, col=""):
             "column": col}
 
 
+def _match_major_rows(table, query, category=None):
+    """按专业名称 + 科类/批次过滤表格行（多用于跨年对比与加权统计）。"""
+    mcol = _major_col(table)
+    if mcol is None:
+        return []
+    sc = _subject_col(table)
+    batch_col = next((c for c in table.columns if "批次" in c), None)
+    batch = next((b for b in ("普通类", "本科批", "艺术类", "中外合作", "地方专项",
+                              "国家专项", "综合评价", "乡村") if b in (query or "")), None)
+    out = []
+    for r in table.rows:
+        if batch and batch_col:
+            cell = str(r.get(batch_col, "")).strip()
+            if cell and batch not in cell:
+                continue
+        if not _row_matches_category(r, sc, category):
+            continue
+        major = str(r.get(mcol, "")).strip()
+        base = re.split(r"[（(]", major)[0].strip() or major
+        q = query or ""
+        if major and (major in q or base in q
+                      or (len(base) >= 4 and base[:4] in q)
+                      or (len(major) >= 4 and major[:4] in q)):
+            out.append(r)
+    return out
+
+
+def table_compare(query, store=None):
+    """跨年对比：同一省/专业在两个年份的录取列值之差（如 2026 相比 2025 降低多少分）。"""
+    q = query or ""
+    years = sorted({int(y) for y in re.findall(r"(20\d{2})", q)})
+    if len(years) < 2:
+        return None
+    if not re.search(r"相比|对比|降低|下降|提高|增加|减少|低多少|高多少|差多少|少了|多了|比.*(低|高|多|少)", q):
+        return None
+    if "加权" in q or "平均" in q and "平均分" not in q:
+        return None
+    col = pick_column(q)
+    if col is None:
+        return None
+    prov = _province_in(q)
+    if not prov:
+        return None
+    category = _category_in(q)
+    store = store or _store()
+    tables = _score_tables(store)
+    if not tables:
+        return None
+    vals, used = {}, []
+    for t in tables:
+        if t.year not in years:
+            continue
+        if not (t.sheet or "").startswith(prov):
+            continue
+        rows = _match_major_rows(t, q, category)
+        if not rows:
+            continue
+        use_col = col
+        raw = rows[0].get(use_col)
+        num = _to_number(raw)
+        if num is None and use_col == "最低分位次" and "最低分" in rows[0]:
+            use_col = "最低分"
+            raw = rows[0].get(use_col)
+            num = _to_number(raw)
+        if num is None:
+            continue
+        vals[t.year] = (num, str(rows[0].get(_major_col(t) or "专业", "")).strip())
+        used.append({"year": t.year, "title": t.title, "url": t.url})
+    if len(vals) < 2:
+        return None
+    ys = sorted(vals)
+    y1, y2 = ys[0], ys[-1]
+    used.sort(key=lambda x: x["year"])
+    v1, v2 = vals[y1][0], vals[y2][0]
+    unit = "分" if "分" in col else ("位" if "位次" in col else "")
+    return {"years": ys, "y1": y1, "y2": y2, "v1": v1, "v2": v2,
+            "diff": round(v2 - v1, 4), "column": col, "unit": unit,
+            "province": prov, "category": category or "",
+            "major": vals[y2][1], "tables": used}
+
+
+def format_compare(hit):
+    def f(x):
+        return str(int(x)) if float(x).is_integer() else f"{x:.2f}"
+    d = hit["diff"]
+    if d < 0:
+        word = "降低"
+    elif d > 0:
+        word = "提高"
+    else:
+        word = "持平"
+    unit = hit.get("unit") or "分"
+    cat = f"（{hit['category']}）" if hit.get("category") else ""
+    if d == 0:
+        tail = f"{hit['y2']}年较{hit['y1']}年持平（相差 0 {unit}）。"
+    else:
+        tail = f"{hit['y2']}年较{hit['y1']}年{word}{f(abs(d))}{unit}。"
+    return (f"{hit['major']}（{hit['province']}{cat}）{hit['column']}："
+            f"{hit['y1']}年 {f(hit['v1'])} {unit}，{hit['y2']}年 {f(hit['v2'])} {unit}；" + tail)
+
+
+def table_weighted_compare(query, store=None):
+    """加权平均最低分 vs 简单算术平均最低分（按各专业录取人数加权）。"""
+    q = query or ""
+    if not ("加权" in q and ("平均" in q or "均分" in q)
+            and re.search(r"相差|差多少|简单|算术|之差", q)):
+        return None
+    prov = _province_in(q)
+    year = _year_in(q)
+    store = store or _store()
+    tables = _score_tables(store)
+    t, _ty = _pick_table(tables, prov=prov, year=year, query=q)
+    if t is None:
+        return None
+    mcol = _major_col(t)
+    sc = _subject_col(t)
+    category = _category_in(q)
+    batch_col = next((c for c in t.columns if "批次" in c), None)
+    batch = next((b for b in ("普通类", "本科批", "艺术类", "中外合作", "地方专项",
+                              "国家专项", "综合评价", "乡村") if b in q), None)
+    cnt_col = next((c for c in t.columns if "人数" in c or c in ("count",)), None)
+    score_col = next((c for c in t.columns if "最低分" in c or c == "min_score"), None)
+    if not (cnt_col and score_col):
+        return None
+    rows = []
+    for r in t.rows:
+        if batch and batch_col:
+            cell = str(r.get(batch_col, "")).strip()
+            if cell and batch not in cell:
+                continue
+        if not _row_matches_category(r, sc, category):
+            continue
+        cnt = _to_number(r.get(cnt_col))
+        score = _to_number(r.get(score_col))
+        major = str(r.get(mcol, "")).strip() if mcol else ""
+        if cnt and score is not None and major:
+            rows.append({"major": major, "count": cnt, "score": score})
+    if len(rows) < 2:
+        return None
+    total_cnt = sum(r["count"] for r in rows)
+    if not total_cnt:
+        return None
+    weighted = sum(r["score"] * r["count"] for r in rows) / total_cnt
+    simple = sum(r["score"] for r in rows) / len(rows)
+    return {"province": prov or t.sheet, "year": t.year, "category": category or "",
+            "batch": batch or "", "rows": rows, "total_count": total_cnt,
+            "weighted": round(weighted, 4), "simple": round(simple, 4),
+            "diff": round(abs(weighted - simple), 4),
+            "source_url": t.url, "source_title": t.title}
+
+
+def format_weighted(hit):
+    rows = hit["rows"]
+    n = len(rows)
+    w_expr = "+".join(f"{int(r['score']) if float(r['score']).is_integer() else r['score']}×{int(r['count'])}"
+                      for r in rows)
+    s_expr = "+".join(str(int(r["score"]) if float(r["score"]).is_integer() else r["score"]) for r in rows)
+    cnt = int(hit["total_count"]) if float(hit["total_count"]).is_integer() else hit["total_count"]
+    cat = f"{hit['category']}类" if hit.get("category") else ""
+    return (f"{hit['year']}年{hit['province']}省{hit.get('batch') or ''}{cat}共 {n} 个专业："
+            f"按各专业录取人数加权计算的平均最低分 =（{w_expr}）÷{cnt} = {hit['weighted']:.2f} 分；"
+            f"{n} 个专业最低分的简单算术平均 =（{s_expr}）÷{n} = {hit['simple']:.2f} 分；"
+            f"两者相差 {hit['diff']:.2f} 分。")
+
+
 def table_lookup(query, store=None):
     """确定性查表：年份+省份 sheet + 专业行 + 目标列。无该省/年数据时返回 missing。"""
+    q = query or ""
+    # 制度/推免/奖助等语境下（“六级最低要求是多少分”）不得被录取专业表“英语”截胡
+    if re.search(r"管理办法|办法|规定|细则|章程|推免|免试|四六级|六级|四级|CET|"
+                 r"奖学金|助学金|学位授予|转专业", q) and not re.search(
+            r"录取|最低分|最高分|平均分|位次|投档|分数线", q):
+        return None
     store = store or _store()
     if not store.tables:
         return None
@@ -578,6 +749,8 @@ def table_sum(query, store=None):
 
 def table_total(query, store=None):
     """汇总本科录取人数：无省份时跨省求和，指定省份时只汇该省。"""
+    if re.search(r"平均|加权|算术|相差|差多少|差几|之比|百分比|百分之", query or ""):
+        return None
     if not any(k in query for k in ("录取人数", "招生人数", "录取总数")):
         return None
     if any(k in query for k in ("研究生", "考研", "硕士", "博士", "教师", "教职工",
@@ -915,8 +1088,25 @@ def plan_sum(query):
         return None
     total = sum(int(r.get("计划", 0)) for r in rows)
     majors = [r.get("专业", "") for r in rows]
+    subs_out = sorted(s for s in (subs or set()) if s != "不限")
+    # 占比类计算（如“首选物理的计划合计占全部招生计划的百分之几”）
+    if re.search(r"占|百分之|比例|占比", q) and re.search(r"全部|总计划|招生计划|所有", q):
+        all_total = 0
+        if isinstance(data, dict) and data.get("combos"):
+            for c in data["combos"]:
+                for mj in c.get("majors") or []:
+                    all_total += int(mj.get("plan", 0) or 0)
+        elif isinstance(data, list):
+            for r in data:
+                all_total += int(r.get("计划", 0) or 0)
+        if all_total:
+            return {"ratio": total / all_total * 100, "part": total, "all_total": all_total,
+                    "first": first, "year": year, "subs": subs_out,
+                    "unlimited": only_unlimited or subs is None, "n": len(rows),
+                    "majors": majors,
+                    "source_url": (data.get("source") if isinstance(data, dict) else "") or ""}
     return {"total": total, "n": len(rows), "first": first, "year": year,
-            "subs": sorted(s for s in (subs or set()) if s != "不限"),
+            "subs": subs_out,
             "unlimited": only_unlimited or subs is None, "majors": majors,
             "source_url": (data.get("source") if isinstance(data, dict) else "") or ""}
 
@@ -925,6 +1115,13 @@ def format_plan(hit):
     parts = "、".join(hit["majors"][:12])
     more = "" if len(hit["majors"]) <= 12 else f" 等 {len(hit['majors'])} 个专业"
     yr = f"{hit.get('year', 2026)}年" if hit.get("year") else ""
+    if hit.get("ratio") is not None:
+        pct = f"{hit['ratio']:.2f}".rstrip("0").rstrip(".")
+        subs = "、".join(hit["subs"]) if hit.get("subs") else ""
+        scope = f"首选{hit['first']}" + (f"、再选{subs}" if subs else "（各再选组合）")
+        return (f"{yr}综合评价招生中，{scope}可报专业 {hit['n']} 个，计划合计 {hit['part']} 人；"
+                f"全部招生计划 {hit['all_total']} 人，前者占 {pct}%"
+                f"（{hit['part']}÷{hit['all_total']}）。")
     if not hit.get("first"):
         return (f"{yr}综合评价招生计划：共 {hit['n']} 个专业（含各选科组合），"
                 f"计划合计 {hit['total']} 人。（专业：{parts}{more}）")
@@ -1165,8 +1362,24 @@ def _center_key(name):
     return name.strip()
 
 
+def _match_centers(text, centers):
+    """按中心名称（去后缀）匹配文本中提到的实验教学中心。"""
+    q = text or ""
+    matched = []
+    for c in centers:
+        key = _center_key(c["name"])
+        if key and (key in q or (len(key) >= 4 and key[:4] in q)):
+            matched.append(c)
+    # 短键泛词消歧：“工程”同时命中“信息与通信工程”时，丢弃被包含的短键中心
+    if len(matched) > 1:
+        keys = [_center_key(c["name"]) for c in matched]
+        matched = [c for c, k in zip(matched, keys)
+                   if not any(k != k2 and k in k2 for k2 in keys)]
+    return matched
+
+
 def area_share(query):
-    """实验教学中心面积：多中心占比 / 单中心面积。"""
+    """实验教学中心面积：两组差额与占比 / 剔除最小后的平均 / 多中心占比 / 单中心面积。"""
     q = query or ""
     if not (("实验教学中心" in q) or ("实验中心" in q) or ("实验教学部" in q)
             or ("实验室" in q and "面积" in q)):
@@ -1185,16 +1398,35 @@ def area_share(query):
                 "area": c.get("area") or c.get("面积", 0)} for c in raw_centers]
     if not total or not centers:
         return None
-    matched = []
-    for c in centers:
-        key = _center_key(c["name"])
-        if key and (key in q or (len(key) >= 4 and key[:4] in q)):
-            matched.append(c)
-    # 短键泛词消歧：“工程”同时命中“信息与通信工程”时，丢弃被包含的短键中心
-    if len(matched) > 1:
-        keys = [_center_key(c["name"]) for c in matched]
-        matched = [c for c, k in zip(matched, keys)
-                   if not any(k != k2 and k in k2 for k2 in keys)]
+
+    # ① 剔除某中心后的其余中心平均面积（如“剔除面积最小的 X 后，其余 17 个中心平均面积”）
+    if re.search(r"平均", q) and re.search(r"剔除|去掉|去除|除去|扣除", q):
+        excl = _match_centers(q, centers)
+        ex = min(excl, key=lambda c: c["area"]) if excl else min(centers, key=lambda c: c["area"])
+        rest = [c for c in centers if c is not ex]
+        if rest:
+            base = total if total else sum(c["area"] for c in centers)
+            diff_area = base - ex["area"]
+            return {"avg_excl": True, "excluded": ex["name"],
+                    "excluded_area": ex["area"], "rest_total": diff_area,
+                    "n": len(rest), "avg": round(diff_area / len(rest), 2),
+                    "total": total, "source_url": data.get("source") or ""}
+
+    # ② 两组中心面积之差 + 前者占比（“A、B、C 三个中心之和，比 D、E、F 三个中心之和多多少；前者占百分之几”）
+    m_cmp = re.search(r"比", q)
+    if m_cmp and re.search(r"多多少|少多少|差多少|之差|多几|少几", q):
+        left = _match_centers(q[:m_cmp.start()], centers)
+        right = _match_centers(q[m_cmp.end():], centers)
+        if left and right:
+            sl = sum(c["area"] for c in left)
+            sr = sum(c["area"] for c in right)
+            return {"compare": True, "left": [c["name"] for c in left],
+                    "right": [c["name"] for c in right],
+                    "left_sum": sl, "right_sum": sr, "diff": sl - sr,
+                    "ratio": sl / total, "total": total,
+                    "source_url": data.get("source") or ""}
+
+    matched = _match_centers(q, centers)
     if not matched:
         return None
     asks_total = any(k in q for k in ("占", "比例", "占比", "之和", "合计", "总共", "一共", "合计面积"))
@@ -1209,11 +1441,90 @@ def area_share(query):
 
 
 def format_area(hit):
+    if hit.get("avg_excl"):
+        return (f"剔除面积最小的 {hit['excluded']}（{hit['excluded_area']} 平方米）后，"
+                f"其余 {hit['n']} 个实验教学中心平均面积 ="
+                f"（{hit['total']} - {hit['excluded_area']} = {hit['rest_total']}）÷ {hit['n']} "
+                f"≈ {hit['avg']} 平方米。")
+    if hit.get("compare"):
+        d = hit["diff"]
+        word = "多" if d >= 0 else "少"
+        return (f"{'、'.join(hit['left'])} 面积合计 {hit['left_sum']} 平方米，"
+                f"{'、'.join(hit['right'])} 面积合计 {hit['right_sum']} 平方米；"
+                f"前者比后者{word} {abs(d)} 平方米；"
+                f"前者占报告表内总面积（{hit['total']} 平方米）的 {hit['ratio']:.2%}。")
     if hit.get("single"):
         return (f"{hit['name']}面积 {hit['area']} 平方米"
                 f"（报告表内实验教学中心总面积 {hit['total']} 平方米，占 {hit['ratio']:.2%}）。")
     return (f"{'、'.join(hit['centers'])} 面积合计 {hit['sum']} 平方米，"
             f"占报告表内总面积（{hit['total']} 平方米）的 {hit['ratio']:.2%}。")
+
+
+def college_compare(query):
+    """学院简介口径：两所学院本科/研究生规模对比与占全校在校生比例。"""
+    q = query or ""
+    if not re.search(r"两院|学院简介|学院概况|学院口径|本科生.*研究生|研究生.*本科生", q):
+        return None
+    data = _read_json(os.path.join(config.STRUCTURED_DIR, "college_stats.json")) or {}
+    colleges = data.get("colleges") or []
+    if not colleges:
+        return None
+    matched = []
+    for c in colleges:
+        short = re.sub(r"^南京邮电大学", "", c.get("college") or "")
+        key = short.split("、")[0]
+        if len(key) >= 3 and key in q:
+            matched.append((q.find(key), c))
+    matched.sort(key=lambda x: x[0])
+    if len(matched) < 2:
+        return None
+    details, ug, grads, total_students = [], 0, 0, 0
+    for _pos, c in matched:
+        u = int(c.get("undergraduates") or 0)
+        tot = c.get("total_students")
+        if tot is not None:
+            g = int(tot) - u
+            total_students += int(tot)
+        else:
+            g = int(c.get("graduates") or 0)
+            total_students += u + g
+        if u <= 0 or g <= 0:
+            return None
+        ug += u
+        grads += g
+        details.append({"college": re.sub(r"^南京邮电大学", "", c.get("college") or ""),
+                        "ug": u, "grad": g, "total": u + g,
+                        "source_url": c.get("source_url") or ""})
+    asks_ratio = bool(re.search(r"占|比例|百分之|占比", q))
+    asks_diff = bool(re.search(r"多多少|少多少|差多少|相差|比.*多|比.*少", q))
+    if not asks_diff and not asks_ratio:
+        return None
+    ratio, den = None, None
+    m = re.search(r"(\d{4,6})\s*人", q)
+    if asks_ratio and m:
+        den = int(m.group(1))
+        if den:
+            ratio = total_students / den * 100
+    if asks_ratio and ratio is None:
+        return None
+    return {"details": details, "ug": ug, "grad": grads, "diff": ug - grads,
+            "total_students": total_students, "ratio": ratio, "denominator": den,
+            "asks_diff": asks_diff, "asks_ratio": asks_ratio}
+
+
+def format_college(hit):
+    parts = [f"{d['college']}本科生 {d['ug']} 人、研究生（硕士加博士）{d['grad']} 人"
+             for d in hit["details"]]
+    label = "两院" if len(hit["details"]) == 2 else "各学院"
+    ans = "按学院简介口径：" + "；".join(parts) + f"。{label}本科生合计 {hit['ug']} 人，研究生合计 {hit['grad']} 人"
+    if hit.get("asks_diff") or not hit.get("asks_ratio"):
+        word = "多" if hit["diff"] >= 0 else "少"
+        ans += f"，本科生比研究生{word} {abs(hit['diff'])} 人"
+    ans += "。"
+    if hit.get("asks_ratio") and hit.get("ratio") is not None:
+        ans += (f"{label}在校生合计 {hit['total_students']} 人，占全校全日制在校生 "
+                f"{hit['denominator']} 人的 {hit['ratio']:.2f}%。")
+    return ans
 
 
 def teacher_ratio(query):
@@ -1242,13 +1553,37 @@ def teacher_ratio(query):
     coef = (zh - zr) / wp
     ratio = xs / zh
     mode = "coef" if ("反推" in q or "系数" in q) else "direct"
-    return {"mode": mode, "coef": coef, "ratio": ratio,
-            "reported_ratio": data.get("ratio") or ratio,
-            "zr": zr, "wp": wp, "zh": zh, "xs": xs,
-            "year": data_year, "source_url": data.get("source") or ""}
+    out = {"mode": mode, "coef": coef, "ratio": ratio,
+           "reported_ratio": data.get("ratio") or ratio,
+           "zr": zr, "wp": wp, "zh": zh, "xs": xs,
+           "year": data_year, "source_url": data.get("source") or ""}
+    # 假设情景：系数提高/增加 delta 后复算折合教师总数与生师比（如“若系数提高0.25…”）
+    m_delta = re.search(r"(?:提高|增加|上调|上升)\s*([0-9]*\.?[0-9]+)", q)
+    if mode == "coef" and m_delta and re.search(r"若|假设|如果|变为|复算|分别", q):
+        try:
+            delta = float(m_delta.group(1))
+        except ValueError:
+            delta = None
+        if delta is not None:
+            new_coef = coef + delta
+            new_zh = zr + wp * new_coef
+            out.update({"mode": "hypo", "hypo_delta": delta, "new_coef": new_coef,
+                        "new_zh": round(new_zh, 4),
+                        "new_ratio": (xs / new_zh) if new_zh else 0.0})
+    return out
 
 
 def format_teacher(hit):
+    if hit.get("mode") == "hypo":
+        def f(x):
+            return f"{float(x):.4f}".rstrip("0").rstrip(".")
+        return (f"根据{hit['year']}学年本科教学质量报告：专任教师 {hit['zr']} 人、"
+                f"外聘教师 {hit['wp']} 人、折合教师 {hit['zh']} 人、折合在校生 {hit['xs']} 人。"
+                f"外聘折算系数 =（{hit['zh']} - {hit['zr']}）÷ {hit['wp']} = {hit['coef']:.2f}。"
+                f"若该系数由现值提高 {f(hit['hypo_delta'])} 至 {f(hit['new_coef'])}："
+                f"折合教师总数 = {hit['zr']} + {hit['wp']}×{f(hit['new_coef'])} = {f(hit['new_zh'])} 人；"
+                f"折合在校生 {hit['xs']} 人不变时，生师比 = {hit['xs']} ÷ {f(hit['new_zh'])} "
+                f"≈ {hit['new_ratio']:.2f}:1。")
     if hit.get("mode") == "coef":
         return (f"根据{hit['year']}学年本科教学质量报告：专任教师 {hit['zr']} 人、"
                 f"外聘教师 {hit['wp']} 人、折合教师 {hit['zh']} 人、折合在校生 {hit['xs']} 人。"

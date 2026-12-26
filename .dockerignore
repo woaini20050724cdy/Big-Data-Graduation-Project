@@ -1,0 +1,21 @@
+# 构建上下文瘦身：代码/依赖清单入镜像，数据与模型走卷挂载
+.git/
+.workbuddy/
+.env
+.env.local
+*.local
+__pycache__/
+*.pyc
+.pytest_cache/
+.tmp/
+dev/
+runtime/
+models/
+data/
+frontend/node_modules/
+frontend/dist/
+docs/
+thesis_writing/
+legacy/
+bench/
+vendor/jieba/__pycache__/

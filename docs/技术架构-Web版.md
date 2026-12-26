@@ -97,8 +97,12 @@ POST /api/eval/runs → create_eval_run → runner.start_task(EvalService.run)
 ```
 
 - 评估并发固定 1：免费额度有 RPM/RPD 限制，串行也便于逐题落库与断点续跑；
-- 无检索对照（`comparison=true`）只跑「不给上下文直接问模型」一组，用于说明 RAG 的增益；
-  BM25 / 稠密单独对照仍在 `scripts/run_eval.py`。
+- 指标口径与 `scripts/eval_suite.py` 对齐：OK / GAP / WRONG 三分判定（主指标 OK 率）+ 数字匹配 / 来源命中；
+  来源命中按答案 `[n]` 引用对应的来源判定（无引用时回退全部来源），测试集可用 `source_aliases` 声明同文档别名；
+- 护栏指标：`rag.answer()` 在评估模式下回传 `contexts`（最终送入生成的上下文块 + 与来源表一致的 cite_id）与延迟
+  `latency.first_token_ms`，由 `src/evaluate.py` 计算 Context Recall / Context Precision、引用编号一致性（含越界引用数）
+  与 TTFT（汇总 P50 / P95，界面展示 P50）；结构化直答与已知缺口不走检索/生成，不计入对应分母；
+- 已删除分词 F1、无检索对照（`comparison` 开关）、信息不足识别率、要点覆盖与来源利用率；命令行 `scripts/run_eval.py` 复用同一套函数。
 
 ## 4. 事件协议
 

@@ -149,8 +149,9 @@ def _write_report(rep: dict) -> str:
         f"- 成功页面 **{fe.get('pages_ok', 0)}**；拒收空壳页 {fe.get('pages_rejected', 0)}",
         f"- 成功附件 **{fe.get('files_ok', 0)}**；拒收空壳/占位附件 {fe.get('files_rejected', 0)}",
         f"- 失败请求 {len(fe.get('failures') or [])}："
-        + ("；".join(f"{x.get('reason')}" for x in Counter(
-            y.get("reason") for y in (fe.get("failures") or [])).most_common(6)) or "无"),
+        + ("；".join(f"{reason} ×{cnt}" if cnt > 1 else str(reason)
+                     for reason, cnt in Counter(
+                         (y.get("reason") or "未知") for y in (fe.get("failures") or [])).most_common(6)) or "无"),
         "",
     ]
     if rep.get("discover_only"):

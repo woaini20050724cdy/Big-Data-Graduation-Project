@@ -10,6 +10,12 @@ export const useHealthStore = defineStore('health', () => {
   let fastTimer: number | undefined
 
   const ok = computed(() => !failed.value && data.value?.status === 'ok')
+  // 状态着色：正常=绿；降级（API 受限/本地兜底）为 warning；不可用=红；检测中=info
+  const tone = computed<'success' | 'warning' | 'danger' | 'info'>(() => {
+    if (failed.value) return 'danger'
+    if (!data.value) return 'info'
+    return data.value.status === 'ok' ? 'success' : 'warning'
+  })
   const label = computed(() => {
     if (failed.value) return '服务不可用'
     if (!data.value) return '检测中…'
@@ -39,6 +45,6 @@ export const useHealthStore = defineStore('health', () => {
   }
 
   return {
-    data, failed, ok, label, backendName, tip, indexBuilding, refresh, startPolling,
+    data, failed, ok, tone, label, backendName, tip, indexBuilding, refresh, startPolling,
   }
 })

@@ -68,8 +68,8 @@ INTENT_MODE = "rule"       # 意图路由模式：rule（纯规则，线上默�
 MAX_TURNS_PER_CONVERSATION = 30   # 每个会话最大提问数
 MAX_HISTORY_TURNS = 4             # 送入模型的历史轮数（滑动窗口）
 MAX_QUESTION_CHARS = 500          # 单次问题长度上限
-MAX_PROMPT_CHARS = 6000           # system+history+context+question 总字符预算
-HISTORY_ANSWER_CHARS = 160        # 历史答案回灌时的截断长度
+MAX_PROMPT_CHARS = 5000           # system+history+context+question 总字符预算
+HISTORY_ANSWER_CHARS = 140        # 历史答案回灌时的截断长度
 HISTORY_REWRITE = True            # 追问是否拼接上一问做检索改写
 MAX_CONVERSATIONS = 200           # 本地最多保留会话数（超出归档最旧）
 

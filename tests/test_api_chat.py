@@ -52,6 +52,7 @@ def test_health_degraded_without_index():
     assert body["status"] == "degraded"
     assert body["index_size"] == 0
     assert body["backend"]["mode"] == "local"
+    assert body["intent_mode"] in ("rule", "hybrid", "llm")   # P2-4：/health 可查意图路由模式
     assert any(w.startswith("index_missing") for w in body["warnings"])
 
 

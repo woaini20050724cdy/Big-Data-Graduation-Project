@@ -182,34 +182,46 @@ python bench/latency.py --concurrency 1,4,10 --total 12 --bust
 > 首 token 也可能到 2.1s），因此 1.5s 门禁在云端免费额度下并非恒成立；改用 `NJUPT_LLM_BACKEND=local`
 > 或命中缓存时稳定达标。
 
-## 九、测试与对照实验
+## 九、测试与评估
 
-测试集见 `tests/testset.json`，每项含：`question`、`gold`、`source_urls`、`keywords`。
+测试集见 `tests/testset.json`（**50 题**，覆盖学校概况/招生录取/教务培养/学生事务/图书馆/办事服务/资料缺口 7 个话题域，
+其中复杂逻辑计算题 10 题、已知缺口题 5 题）。每项含：`question`、`gold`、`source_urls`、`keywords`，
+可选 `expect`（可接受要点组）、`forbid`（禁用词）、`gap_ok`（资料缺口题）、`source_aliases`（同文档别名 URL）。
 
-- **检索质量**：来源命中率 / Recall@k
-- **答案质量**：精确匹配、分词 F1、关键词覆盖率、数字匹配率
-- **无检索对照**：Web 端评估页可开启 `comparison`，额外汇总一组「不给资料直接问模型」的 F1
-- **BM25 / 稠密单独对照**：仍由 `python scripts/run_eval.py` 出（`data/report/comparison.json`）
+- **判定口径**（与 `scripts/eval_suite.py` 对齐）：`OK`（命中期望要点/数值且无禁止性错误）/ `GAP`（资料确实缺失、如实说明）/ `WRONG`（该答未答对、答非所问）
+- **回答层指标**：主指标 OK 率；辅助指标 数字匹配 num_match、来源命中 source_hit
+- **上下文与引用护栏指标**（`rag.answer()` 在评估模式回传最终上下文块与 cite_id，仅评估时采集）：
+  - `Context Recall` / `Context Precision`：期望要点词进入最终上下文的覆盖比例 / 上下文中相关块（期望来源或含要点词）占比，用于提示词与上下文收缩的“零退化”护栏
+  - `引用编号一致性`：答案中所有 `[n]` 均在来源表编号范围内，且上下文块 `cite_id` 与 `build_context` 来源编号一一对应（同一 URL 多块共用同一编号）；同时统计越界引用总数
+  - `TTFT P50`（汇总另存 P95）：首 token 时延（仅生成类回答记录，结构化/缺口直答不进入样本），用于验证质量不退化前提下的速度/成本改善
+  - 结构化直答、已知资料缺口（未经过检索）以及无期望来源的缺口题不计入上下文指标分母；数字抽取/结构化等不产生 [n] 的路径不计入引用编号一致性分母
+- **来源命中**：优先按答案中 `[n]` 引用对应的来源（上下文编号与来源表编号已统一，同一 URL 共用编号）判定，
+  无引用时回退全部来源；URL 做协议/大小写/www./尾斜杠/查询串归一化，同文档别名由测试集 `source_aliases` 显式声明
+- 已删除：分词 F1（短语参考答案与长句答案不可比）、无检索对照 F1、信息不足识别率
 
-Web 端评估特性：并发固定 1（避免撞免费额度限流）、逐题落库、`resume=true` 断点续跑、导出 xlsx。
+Web 端评估特性：并发固定 1（避免撞免费额度限流）、逐题落库、`resume=true` 断点续跑、导出 xlsx（汇总 / 逐题 / 说明）；
+命令行单跑：`python scripts/run_eval.py --limit 10`（使用本地 LLM，指标口径与 Web 一致）。
 
 ## 十、部署
 
 ```bash
-docker compose -f deploy/docker-compose.yml up -d --build
+# 一键：自动检查 docker/索引/向量模型 → 补 .env → 构建前后端镜像并启动
+bash deploy/up.sh                 # Windows: powershell -ExecutionPolicy Bypass -File deploy\up.ps1
 # 浏览器访问 http://<host>:8080（nginx 托管前端并把 /api 反代到 api:8000）
 ```
 
+- 前后端都由容器构建：`deploy/Dockerfile`（后端，默认不装 llama-cpp-python，`INSTALL_LOCAL_LLM=1` 才装本地推理）+ `deploy/Dockerfile.web`（Node 构建前端 + Nginx）；详见 **`deploy/README.md`**（含 4GB 内存 / 40GB 磁盘云服务器部署、swap、HTTPS、最小上传清单）
 - `deploy/nginx.conf` 已对 `/api/` 关闭 `proxy_buffering`（否则 SSE 会被攒成一次性返回）、`proxy_http_version 1.1`、`proxy_read_timeout 300s`
 - 数据与模型走卷挂载：`data/`、`models/`、`runtime/`、`dev/`
-- 生产环境务必设置 `NJUPT_API_TOKEN`，并只在内网/受控范围暴露
+- 模型与 API Key **无需改 `.env`**：管理页「模型与 API 配置」可填百炼 / OpenRouter / DeepSeek / 自定义 OpenAI 兼容端点（如 Kimi/智谱/硅基流动），支持连通性测试、加密保存（仅回显掩码）与热切换；相关接口 `/api/admin/llm/config`、`/api/admin/llm/test`
+- 生产环境务必设置 `NJUPT_API_TOKEN`（公网强随机）并启用 HTTPS，仅暴露必要端口
 
 ## 十一、责任边界与注意事项
 
 1. **数据来源**：全部内容来自南京邮电大学及其职能部门/学院公开网站，每条引用保留原始 URL 与抓取时间；
 2. **时效性**：公开资料会更新，`manifest.jsonl` 记录抓取时间，建议定期重新采集；招生/收费等政策数字以学校当年官方文件为准；
 3. **数据出网**：默认 `NJUPT_API_EGRESS=context` 会把「问题 + 检索到的公开网页片段」发往所选 API 供应商；设 `question_only` 则只发问题；把 `NJUPT_LLM_BACKEND=local` 可保证全程不出网；
-4. **信息不足**：检索置信度低时不强答，明确告知「暂无法回答」；
+4. **信息不足**：资料确无的主题（已知缺口）会如实说明「资料中未收录」并给已查/可查/建议；资料仅部分覆盖或只提到概念时尽量给出已知信息 + 一般性建议与官方入口，不编造精确数字；
 5. **生成责任**：小模型回答仅供参考，不构成任何官方解释；系统只对「是否忠实于所给资料」负责，不对资料本身的准确性背书。
 
 ## 十二、已知限制

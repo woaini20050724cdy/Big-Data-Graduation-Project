@@ -74,8 +74,7 @@ async def start_run(body: EvalStartIn) -> EvalStartOut:
         return {"run_id": run_id, "summary": result.get("summary")}
 
     job_id = runner.start_task("eval", factory,
-                               {"run_id": run_id, "limit": body.limit,
-                                "comparison": body.comparison})
+                               {"run_id": run_id, "limit": body.limit})
     return EvalStartOut(run_id=run_id, job_id=job_id)
 
 
@@ -113,10 +112,19 @@ async def export_run(run_id: str) -> FileResponse:
         m = c.get("metrics") or {}
         rows.append({
             "id": c["seq"], "question": c["question"], "gold": c["gold"],
-            "pred": c["answer"], "exact": m.get("exact"), "f1": m.get("f1"),
-            "kw_cov": m.get("kw_cov"), "num_match": m.get("num_match"),
-            "source_hit": m.get("source_hit"), "insufficient": m.get("insufficient"),
-            "refused": m.get("refused"), "top_score": m.get("top_score"),
+            "pred": c["answer"], "verdict": m.get("verdict"),
+            "keypoint_cov": m.get("keypoint_cov"),
+            "num_match": m.get("num_match"),
+            "source_hit": m.get("source_hit"), "source_basis": m.get("source_basis"),
+            "cited": m.get("cited"), "refused": m.get("refused"),
+            "top_score": m.get("top_score"),
+            "ctx_recall": m.get("ctx_recall"), "ctx_precision": m.get("ctx_precision"),
+            "ctx_chunks": m.get("ctx_chunks"), "ctx_rel": m.get("ctx_rel"),
+            "cite_ok": m.get("cite_ok"), "cite_total": m.get("cite_total"),
+            "cite_invalid": m.get("cite_invalid"),
+            "num_total": m.get("num_total"), "num_halluc": m.get("num_halluc"),
+            "halluc_rate": m.get("halluc_rate"), "halluc_nums": m.get("halluc_nums"),
+            "ttft_ms": m.get("ttft_ms"),
             "elapsed": round((c.get("elapsed_ms") or 0) / 1000, 2),
             "sources": c.get("sources") or [],
         })
@@ -125,7 +133,7 @@ async def export_run(run_id: str) -> FileResponse:
     _REPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = _REPORT_DIR / f"eval_{run_id}.xlsx"
     try:
-        export_excel({"summary": run.get("summary") or {}, "rows": rows}, str(out), None, {
+        export_excel({"summary": run.get("summary") or {}, "rows": rows}, str(out), meta={
             "测试集": Path(run["testset"]).name,
             "样本数": len(rows),
             "索引": run.get("index_version") or "—",

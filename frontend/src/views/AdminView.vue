@@ -12,6 +12,7 @@ import type {
 } from '../api/types'
 import { useJobStore } from '../stores/jobs'
 import { useHealthStore } from '../stores/health'
+import Splitter from '../components/Splitter.vue'
 
 const jobs = useJobStore()
 const health = useHealthStore()
@@ -47,6 +48,7 @@ const indexInfo = ref<Record<string, unknown> | null>(null)
 const usage = ref<UsageRow[]>([])
 const recent = ref<Job[]>([])
 const logBox = ref<HTMLElement | null>(null)
+const formW = ref(460) // 任务表单与日志左右分栏（Splitter 持久化）
 
 // 定向补采（离线关键词 / 主题包）
 const profiles = ref<CrawlProfile[]>([])
@@ -222,18 +224,19 @@ onMounted(() => {
         <h2>数据与索引</h2>
         <span class="muted small">长任务在独立子进程执行，问答仍可继续（建索引完成后自动热替换）</span>
       </div>
-      <div class="row">
-        <el-select v-model="form.kind" size="small" style="width: 260px">
-          <el-option v-for="k in kinds" :key="k.value" :label="k.label" :value="k.value" />
-        </el-select>
-        <template v-if="current?.pages">
-          <label>最大页数</label>
-          <el-input-number v-model="form.max_pages" :min="1" :max="200000" size="small" />
-        </template>
-        <span class="spacer" />
-        <el-button v-if="!jobs.running" type="primary" @click="start">开始</el-button>
-        <el-button v-else type="danger" plain @click="stop">停止</el-button>
-      </div>
+      <div class="task-split">
+        <div class="task-form" :style="{ width: `${formW}px` }">
+          <div class="row">
+            <el-select v-model="form.kind" size="small" style="flex: 1; min-width: 180px">
+              <el-option v-for="k in kinds" :key="k.value" :label="k.label" :value="k.value" />
+            </el-select>
+            <template v-if="current?.pages">
+              <label>最大页数</label>
+              <el-input-number v-model="form.max_pages" :min="1" :max="200000" size="small" />
+            </template>
+            <el-button v-if="!jobs.running" type="primary" size="small" @click="start">开始</el-button>
+            <el-button v-else type="danger" plain size="small" @click="stop">停止</el-button>
+          </div>
 
       <div v-if="form.kind === 'keyword_crawl'" class="kw-panel">
         <div class="kw-row">
@@ -245,7 +248,7 @@ onMounted(() => {
             collapse-tags-tooltip
             placeholder="选择主题包（可多选）"
             size="small"
-            style="flex: 1; min-width: 260px"
+            style="flex: 1; min-width: 0"
           >
             <el-option
               v-for="p in profiles"
@@ -269,7 +272,7 @@ onMounted(() => {
             :reserve-keyword="false"
             placeholder="选择推荐词，或输入自定义关键词后回车（如：校车、推免名额）"
             size="small"
-            style="flex: 1; min-width: 260px"
+            style="flex: 1; min-width: 0"
           >
             <el-option v-for="k in keywordOptions" :key="k" :label="k" :value="k" />
           </el-select>
@@ -284,7 +287,7 @@ onMounted(() => {
             default-first-option
             placeholder="留空 = 使用主题包默认站点"
             size="small"
-            style="flex: 1; min-width: 260px"
+            style="flex: 1; min-width: 0"
           >
             <el-option v-for="h in hostOptions" :key="h" :label="h" :value="h" />
           </el-select>
@@ -348,17 +351,35 @@ onMounted(() => {
         </el-table>
       </div>
 
-      <el-progress
-        v-if="jobs.job"
-        :percentage="Math.round(jobs.job.progress || 0)"
-        :status="jobs.job.status === 'failed' ? 'exception' : undefined"
-        style="margin-top: 12px"
-      />
-      <p v-if="jobs.job" class="muted small" style="margin: 6px 0 0">
-        任务 {{ jobs.job.id }} · {{ jobs.job.status }}
-        <span v-if="jobs.job.error"> · {{ jobs.job.error }}</span>
-      </p>
-      <pre ref="logBox" class="job-log">{{ jobs.logs.length ? jobs.logs.join('\n') : '（任务日志将在这里实时输出）' }}</pre>
+        </div>
+
+        <Splitter
+          v-model="formW"
+          :min="340"
+          :max="620"
+          :default-size="460"
+          side="left"
+          persist-key="njupt_ui_admin_form_w"
+        />
+
+        <div class="task-log">
+          <div class="log-head">
+            <span class="muted small">实时日志</span>
+            <span class="spacer" />
+            <span v-if="jobs.job" class="muted small">
+              任务 {{ jobs.job.id }} · {{ jobs.job.status }}
+              <template v-if="jobs.job.error"> · {{ jobs.job.error }}</template>
+            </span>
+          </div>
+          <el-progress
+            v-if="jobs.job"
+            :percentage="Math.round(jobs.job.progress || 0)"
+            :status="jobs.job.status === 'failed' ? 'exception' : undefined"
+            style="margin-top: 8px"
+          />
+          <pre ref="logBox" class="job-log">{{ jobs.logs.length ? jobs.logs.join('\n') : '（任务日志将在这里实时输出）' }}</pre>
+        </div>
+      </div>
     </div>
 
     <div v-if="lastRun" class="card run-card">
@@ -482,26 +503,40 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.page { max-width: 1120px; margin: 0 auto; padding: 20px 20px 40px; display: flex; flex-direction: column; gap: 16px; }
-.card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-.card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.page { max-width: 1120px; margin: 0 auto; padding: 24px 24px 48px; display: flex; flex-direction: column; gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow-sm); }
+.card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .card-head h2 { font-size: 14px; margin: 0; }
 .card-head .spacer { flex: 1; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
 .row .spacer { flex: 1; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+
+/* 任务区：左表单 + 右日志，可拖拽分栏 */
+.task-split { display: flex; align-items: stretch; }
+.task-form { flex: none; min-width: 0; }
+.task-log { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.log-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.log-head .spacer { flex: 1; }
+.log-head .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-log {
-  margin: 10px 0 0;
-  padding: 10px;
-  height: 220px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  height: 240px;
   overflow: auto;
   background: #0f172a;
   color: #d6e2ea;
-  border-radius: 8px;
+  border-radius: 10px;
   font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-all;
+}
+@media (max-width: 1024px) {
+  .task-split { flex-direction: column; }
+  .task-form { width: 100% !important; }
+  .task-log { width: 100%; margin-top: 8px; }
+  .task-split :deep(.splitter) { display: none; }
 }
 .kv { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .kv li { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dashed var(--line); }

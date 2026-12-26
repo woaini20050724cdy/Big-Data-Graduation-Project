@@ -13,12 +13,14 @@ import re
 import sys
 import time
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sse_starlette.sse import EventSourceResponse
 
-from app.api.deps import get_answer_cache, get_llm_service, get_retrieval_service
+from app.api.deps import (get_answer_cache, get_llm_service, get_retrieval_service,
+                          reload_llm_service)
 from app.core.logging import get_logger
 from app.core.security import verify_token
+from app.core.settings import get_settings
 from app.repositories import ops
 from app.schemas.ops import CrawlDiscoverIn, JobStartIn, KeywordCrawlParams
 from app.tasks import runner
@@ -236,6 +238,51 @@ async def stream_job(job_id: str):
 async def usage() -> dict:
     ledger = get_llm_service().ledger
     return {"snapshot": ledger.snapshot(), "backend": get_llm_service().health()}
+
+
+# ---------------------------------------------------------------- 模型 / API Key 配置（免改 .env）
+@router.get("/llm/config")
+async def llm_config_get() -> dict:
+    """当前生效的模型/API 配置（API Key 仅掩码）+ 各后端健康状态。"""
+    from app.core.llm_config import public_config
+
+    return public_config(get_settings(), get_llm_service().health())
+
+
+@router.put("/llm/config")
+async def llm_config_put(payload: dict = Body(...)) -> dict:
+    """保存模型/API 配置（API Key 加密落盘）并热切换生成后端，无需重启服务。"""
+    from app.core.llm_config import public_config, save_config
+
+    try:
+        save_config(payload, get_settings())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    svc = reload_llm_service()
+    log.info("模型/API 配置已更新：backend=%s active=%s",
+             get_settings().llm_backend, svc.primary_name)
+    return public_config(get_settings(), svc.health())
+
+
+@router.post("/llm/test")
+async def llm_config_test(payload: dict = Body(default={})) -> dict:
+    """连通性测试：用当前（或请求中临时给出的）base_url/model/key 发一次最小请求。"""
+    from app.core.llm_config import test_provider
+
+    try:
+        return await test_provider(payload, get_settings())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.delete("/llm/config")
+async def llm_config_reset() -> dict:
+    """清除运行时覆盖，回退 .env 配置并热重载后端。"""
+    from app.core.llm_config import reset_config
+
+    reset_config(get_settings())
+    svc = reload_llm_service()
+    return {"ok": True, "backend": svc.health()}
 
 
 @router.get("/index")

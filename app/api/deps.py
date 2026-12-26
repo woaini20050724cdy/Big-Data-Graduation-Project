@@ -36,6 +36,18 @@ def get_llm_service() -> LLMService:
     return LLMService(get_settings())
 
 
+def reload_llm_service() -> LLMService:
+    """模型/API 配置保存后热替换生成后端：重建 LLMService、替换 RAG 引用并清空答案缓存。"""
+    get_llm_service.cache_clear()
+    svc = get_llm_service()
+    try:
+        get_rag_service().backend = svc
+    except Exception:  # noqa: BLE001
+        pass
+    get_answer_cache().clear()
+    return svc
+
+
 @lru_cache(maxsize=1)
 def get_answer_cache() -> AnswerCache:
     return _answer_cache

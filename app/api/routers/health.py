@@ -204,6 +204,7 @@ async def health() -> dict:
         "index_version": status["index_version"],
         "structured_version": sver,
         "dense_ok": status["dense_ok"],
+        "intent_mode": get_settings().intent_mode,
         "index_error": status["error"],
         "index_building": bool(building),
         "index_building_info": building or {},

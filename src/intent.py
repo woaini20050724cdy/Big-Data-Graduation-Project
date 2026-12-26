@@ -126,9 +126,9 @@ def classify_intent_hybrid(query, llm=None):
 
 
 def classify_intent_mode(query, llm=None, mode=None):
-    """按 config.INTENT_MODE 选择分类策略：rule / hybrid / llm。"""
+    """按 config.INTENT_MODE 选择分类策略：rule（默认，线上）/ hybrid / llm。"""
     import config
-    mode = mode or getattr(config, "INTENT_MODE", "hybrid")
+    mode = mode or config.INTENT_MODE
     if mode == "rule":
         return classify_intent(query)
     if mode == "llm":

@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { useChatStore } from '../stores/chat'
 import type { Conversation } from '../api/types'
 
+const props = withDefaults(defineProps<{ width?: number }>(), { width: 260 })
 const chat = useChatStore()
 const keyword = ref('')
 const manageMode = ref(false)
@@ -145,7 +146,7 @@ async function open(id: string): Promise<void> {
 </script>
 
 <template>
-  <aside class="conv-sidebar">
+  <aside class="conv-sidebar" :style="{ width: `${props.width}px` }">
     <div class="side-top">
       <div class="side-top-row">
         <el-button type="primary" style="flex: 1" @click="create">+ 新建对话</el-button>

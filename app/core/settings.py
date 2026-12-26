@@ -39,6 +39,14 @@ PROVIDER_DEFAULTS: dict[str, dict] = {
         "rpd": 0,
         "free_tokens": 0,
     },
+    # 任意 OpenAI 兼容端点（Moonshot/Kimi、智谱、硅基流动、自建网关等），需自行填写 base_url 与 model
+    "custom": {
+        "base_url": "",
+        "model": "",
+        "rpm": 60,
+        "rpd": 1500,
+        "free_tokens": 0,
+    },
 }
 
 
@@ -102,6 +110,14 @@ class Settings(BaseSettings):
     deepseek_rpd: int = PROVIDER_DEFAULTS["deepseek"]["rpd"]
     deepseek_free_tokens: int = PROVIDER_DEFAULTS["deepseek"]["free_tokens"]
 
+    # ④ 自定义 OpenAI 兼容端点（需同时配置 base_url / model / api_key）
+    custom_base_url: str = ""
+    custom_model: str = ""
+    custom_api_key: str = ""
+    custom_rpm: int = PROVIDER_DEFAULTS["custom"]["rpm"]
+    custom_rpd: int = PROVIDER_DEFAULTS["custom"]["rpd"]
+    custom_free_tokens: int = PROVIDER_DEFAULTS["custom"]["free_tokens"]
+
     # ---------------- 本地兜底 ----------------
     local_model_path: Path = BASE_DIR / "models" / "Qwen3-0.6B-Q8_0.gguf"
     local_n_threads: int = 8
@@ -161,10 +177,15 @@ class Settings(BaseSettings):
             key = getattr(self, f"{name}_api_key", "")
             if not key:
                 continue
+            base_url = getattr(self, f"{name}_base_url", "")
+            model = getattr(self, f"{name}_model", "")
+            # 自定义端点必须同时有 base_url 与 model，否则不进链路
+            if name == "custom" and (not base_url or not model):
+                continue
             profiles.append(ApiProfile(
                 name=name,
-                base_url=getattr(self, f"{name}_base_url"),
-                model=getattr(self, f"{name}_model"),
+                base_url=base_url,
+                model=model,
                 api_key=key,
                 rpm=getattr(self, f"{name}_rpm", 0),
                 rpd=getattr(self, f"{name}_rpd", 0),
@@ -193,4 +214,12 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    s = Settings()
+    # 运行时配置（管理页保存的模型/API Key）覆盖 .env；文件不存在时等价于纯 .env
+    try:
+        from app.core.llm_config import apply_to_settings
+
+        apply_to_settings(s)
+    except Exception:  # noqa: BLE001 - 配置损坏不阻塞启动
+        pass
+    return s

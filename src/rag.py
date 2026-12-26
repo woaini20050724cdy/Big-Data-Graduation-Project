@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
-"""RAG 流水线：检索 -> 组装带引用上下文 -> Qwen3 生成 -> 返回答案+来源。
+"""RAG 公共能力（检索 → 引用上下文 → 提示词 → 后处理等纯函数）+ 兼容门面。
 
+- 业务流水线唯一实现在 ``app/services/rag_service.py::RAGService``；
+  本模块末尾的 ``RAGPipeline`` 已改为委托该服务的同步兼容门面（P2-4），不再保留第二套实现；
 - 保留数据来源（每块带 URL）；
 - 正确处理“信息不足”：以原始稠密余弦相似度(绝对置信度)判低时不强答，避免幻觉；
 - 两级降级兜底：稠密向量不可用 -> BM25；大模型不可用 -> 抽取式回答；
 - 支持流式生成与引用标注。
 """
+import asyncio
 import logging
 import os
 import re
@@ -14,8 +17,8 @@ import time
 
 import config
 
-from .retriever import Retriever, tokenize
-from .llm import get_llm, clean_answer
+from .retriever import tokenize
+from .llm import clean_answer
 
 log = logging.getLogger("rag")
 
@@ -69,84 +72,87 @@ def build_refusal(missing="与该问题直接相关的信息", titles=None, hint
 _BOILER_RE = re.compile(
     r"(首页|大图切换|分享至|上一篇|下一篇|最新文章|最热文章|相关文章|"
     r"返回顶部|版权所有|Copyright|浏览次数|发布时间|文章来源|热门标签|"
-    r"更多>>|点击量|浏览量|文章来源|技术支持)")
+    r"更多>>|点击量|浏览量|技术支持|"
+    r"©|ALL\s+RIGHTS\s+RESERVED|Rights\s+Reserved|苏ICP备|苏公网安备|ICP备)")
+
+# 列表/条款/编号行开头：短行但属于结构行，不与上一行碎片合并
+_LINE_START_RE = re.compile(
+    r"^(?:第[一二三四五六七八九十百]+[条章节]|[一二三四五六七八九十]+[、.]|"
+    r"\d+[.、．)）]|[（(]?[一二三四五六七八九十\d]+[)）]|[·•\-*])")
+
+
+def _flatten_text(text: str) -> str:
+    """把网页/PDF 抽取时被硬换行切碎的行拼回完整句子。
+
+    docs.jsonl 里存在「1959 / 年 / 2 / 月原邮电部…」这类碎片行，
+    直接按换行切句会得到“月原邮电部…”残句；这里把长度 ≤4 且无句末标点的
+    碎片行并入相邻行（数字/西文间补空格），长行保持独立。
+    """
+    lines = [ln.strip() for ln in (text or "").split("\n")]
+    out: list[str] = []
+    buf = ""
+    for ln in lines:
+        if not ln:
+            if buf:
+                out.append(buf)
+                buf = ""
+            continue
+        is_frag = (len(ln) <= 4 and not re.search(r"[。！？；]$", ln)
+                   and not _LINE_START_RE.match(ln))
+        if buf:
+            sep = "" if (re.search(r"[\u4e00-\u9fff]$", buf)
+                         and re.search(r"^[\u4e00-\u9fff]", ln)) else " "
+            buf = buf + sep + ln
+            if not is_frag:
+                out.append(buf)
+                buf = ""
+        elif is_frag:
+            buf = ln
+        else:
+            out.append(ln)
+    if buf:
+        out.append(buf)
+    return "\n".join(out)
 
 SYSTEM_PROMPT = (
-    "你是南京邮电大学校园信息问答助手，风格参考主流 AI 助手：先给结论，再给要点，尽量给出有帮助的回答。"
-    "请依据【参考资料】回答，并严格按下面的三段式书写。\n"
-    "全部使用纯文本：不要用 Markdown 标记（不要用井号、星号、短横线、竖线这类符号），列表统一用“· ”。\n"
-    "\n"
-    "第一段（结论）：一句话直接回答问题，20~60 字。有数字、名称、年份的，必须给准确。\n"
-    "第二段（要点）：换行写“要点：”，再用 2~4 行“· ”列出依据，每行 15~40 字。\n"
-    "  资料里有明确的出处、时间、范围时，请一并写清；资料没有的不要自己补。\n"
-    "第三段（补充）：资料里还有紧密相关的内容时，写“补充：”加 1~2 句"
-    "（相关条目、易混淆点、办理入口、版本差异）；没有就不写这一段。\n"
-    "\n"
-    "硬性要求：\n"
-    "1. 只要【参考资料】里有相关信息，就必须基于资料作答；资料只覆盖一部分时，"
-    "先把已知部分讲清楚，再用一句话说明哪部分资料没有覆盖，并给出可行的办理途径或官方查询入口，"
-    "不要把整题拒掉；\n"
-    "2. 严禁把“暂无法回答该问题”“无法回答”“资料中没有相关信息”作为回答开头；"
-    "只要问题属于校园范围，就必须给出有用的回答或可操作的建议；\n"
-    "3. 资料只提到相关概念、没有直接答案时，也要给出有帮助的参考信息（一般做法、可能涉及的部门/系统、"
-    "可查询的官方入口），并注明“资料未直接收录该细则，以上为一般性信息，请以学校官方最新通知为准”；\n"
-    "4. 不要编造资料中没有的精确事实（211/985、排名、金额、分数线、具体数字、日期）；"
-    "不确定的写“以官方公布为准”，不要因此拒答整题；\n"
-    "5. 不要写“根据资料”“根据现有公开资料”“综上所述”“因此，答案是”这类套话，也不要复述问题；\n"
-    "6. 不要重复同一句话；总长度控制在 150~350 字，问题要求详细介绍时可到 500 字；\n"
-    "7. 引用资料里的具体数字、比例或条款时，在句末用方括号标注对应资料编号（如 [1]）。"
+    "你是南京邮电大学校园信息问答助手。只依据【参考资料】作答，按纯文本三段式输出，列表统一用“· ”，不用 Markdown：\n"
+    "结论：一句话直接回答，写清准确数字、名称与年份。\n"
+    "要点：换行写“要点：”，再用 2~4 行“· ”列依据、出处与时间。\n"
+    "补充：仅当有紧密相关内容时写 1~2 句；没有则省略。\n"
+    "要求：资料有相关信息就必须作答，只覆盖一部分时先答已知部分再说明缺口并给官方查询入口；"
+    "严禁以“暂无法回答/资料中未收录”开头；不编造资料中没有的精确事实；"
+    "引用具体数字或条款时在句末标 [n]；不写“根据资料/综上所述”等套话，不复述问题、不重复句子；"
+    "总长 150~350 字（要求详细时按题意）。"
 )
 
 # 低覆盖/无直接命中时的“答案优先”提示词：不发拒答模板，改给一般性答复 + 可操作建议
 GUIDANCE_PROMPT = (
-    "你是南京邮电大学校园信息问答助手，风格参考主流 AI 助手。"
-    "本次问题的【参考资料】覆盖不足（可能只有弱相关线索或为空），但仍必须给出有帮助的回答。\n"
-    "全部使用纯文本：不要用 Markdown 标记，列表统一用“· ”。\n"
-    "\n"
-    "第一段（结论）：先用一句话直接回应问题——能确认的给确认信息；资料没有的，"
-    "写“资料未直接收录该细则”，并给出一般情况或通常做法（不要用“暂无法回答该问题”“资料中未收录该问题”开头）。\n"
-    "第二段（要点）：换行写“要点：”，再用 2~4 行“· ”写出与校方办理相关的有用信息："
-    "通常由哪个部门负责、可能用到的系统/网站、一般步骤或需要准备的材料；"
-    "若【参考资料】里有确实相关的线索就引用并标 [n]，无关的忽略。\n"
-    "第三段（补充）：写“补充：资料未直接收录该细则，以上为一般性信息，请以南京邮电大学官方最新通知为准。”\n"
-    "\n"
-    "硬性要求：\n"
-    "1. 严禁输出“暂无法回答该问题”“资料中未收录该问题”等整题拒答；\n"
-    "2. 不编造具体数字、日期、条款号、文件名；不确定的写“以官方公布为准”；\n"
-    "3. 回答要具体可操作（例如指出教务处/学生工作处/研究生院/招生网/信息化处等常见渠道），不要空洞；\n"
-    "4. 不要写“根据资料”“综上所述”等套话；总长 150~300 字。"
+    "你是南京邮电大学校园信息问答助手。本次【参考资料】覆盖不足，仍须给出可操作的帮助。"
+    "按纯文本三段式输出（结论：/要点：/补充：），列表用“· ”，不用 Markdown：\n"
+    "结论：能确认的给确认信息；不能确认的写“资料未直接收录该细则”并给通常做法，"
+    "严禁以“暂无法回答/资料中未收录”开头。\n"
+    "要点：2~4 行写出负责部门、常用系统/网站、一般步骤或材料；确有相关线索才标 [n]。\n"
+    "补充：写“以上为一般性信息，请以南京邮电大学官方最新通知为准。”\n"
+    "不编造具体数字、日期或条款号；总长 150~300 字。"
 )
 
-# 意图感知的提示词变体（在通用提示词后追加作答要求）
+# 意图感知的提示词变体（在通用提示词后追加作答要求；与 SYSTEM_PROMPT 不重复格式约束）
 _INTENT_HINTS = {
-    "factual": ("本题是事实题：先给准确结论，再补 1~3 条依据（含义、出处、时间、相关条目），"
-                "总 150~250 字。不要只写一句话。"),
-    "numeric": ("本题是数值题：先给“数字+单位+口径”（统计时间、统计范围、是否含附属机构），"
-                "再补 2~3 条相关数据或说明，最后点明出处；总 120~220 字。不要只回一个数字。"),
-    "list": ("本题是列举题：先给总数（如“共 X 项”），再逐项写“名称：一句话说明”，"
-             "不要只堆名词；总 200~350 字。资料不全时说明缺哪一项。"),
-    "overview": ("本题是概述题：分 3~5 点写（办学定位、历史沿革、办学规模、学科特色、校区分布），"
-                 "每点 1~2 句，总 250~450 字。"),
-    "table": ("本题是查表题：先给数值，再说明表名与口径（省份、批次、专业、年份、单位），"
-              "并给同表 1~2 条相邻数据作参照；总 120~250 字。"),
-    "calc": ("本题是计算题：先给结果（含单位），再在“要点”里逐条写算式（每一步单独一行）"
-             "与口径（费率出处、适用年度、假设条件），补充里写其他类别费率或“多退少补”等注意事项；"
-             "总 150~300 字。"),
+    "factual": "本题是事实题：先给准确结论，再补 1~3 条依据，150~250 字，不要只写一句话。",
+    "numeric": "本题是数值题：先给“数字+单位+口径”（统计时间/范围），再补 2~3 条相关数据或出处，120~220 字。",
+    "list": "本题是列举题：先给总数，再逐项“名称：一句话说明”；资料不全时注明缺项，200~350 字。",
+    "overview": "本题是概述题：分 3~5 点写（办学定位、历史沿革、规模、学科、校区），250~450 字。",
+    "table": "本题是查表题：先给数值，再说明表名与口径（省份/批次/专业/年份），附 1~2 条相邻数据，120~250 字。",
+    "calc": "本题是计算题：先给结果（含单位），要点里逐行写算式与口径，补充里写注意事项，150~300 字。",
     "policy": (
-        "本题是政策/制度解读题，必须按下面的结构详细作答（总 400~800 字，不要压缩成几句话）：\n"
-        "第一段（结论）：一句话点明适用对象与核心门槛（如“本科一、二年级在籍学生，无未通过计划内课程”）。\n"
-        "第二段（要点）：换行写“要点：”，逐条列出【申请条件 / 不得申请或例外情形 / 办理流程与时间节点 / "
-        "名额或资助标准】，每条单独一行“· ”；原文的数字、比例、等级、排名、名额限制必须原样保留，"
-        "不得概括为“符合条件即可”。\n"
-        "第三段（补充）：写明制度名称、版本/修订日期与出处（发文号、链接）；资料里没有的不要补。\n"
-        "硬性要求：条件必须全部列出；不得以“资料未给出结论”“暂无法回答”开头；"
-        "不得编造资料中没有的条款或数字。"
+        "本题是政策解读题：按三段式列出适用对象与核心门槛、全部申请条件/不得申请情形/办理流程与时间节点/"
+        "名额或资助标准（逐条用“· ”，原样保留数字、比例、等级与限制，不得概括），"
+        "并写明制度名称、版本日期与出处；400~800 字。"
     ),
     "oos": "本题超出资料范围：用 1~2 句说明能回答的校园主题范围即可。",
     "compound": (
-        "本题包含多个诉求（如分数、课程、转专业、保研、学费等）：请逐项分点作答（用“1. 2. 3.”编号），"
-        "每一项给出资料中的准确数据/条款与口径；资料确实未覆盖的项，明确写“该项资料未收录”，"
-        "不要只回答其中一项，也不要用一项的数据代替其他项。"
+        "本题含多个诉求：用“1. 2. 3.”逐项作答，每项给准确数据/条款与口径；"
+        "未覆盖项写“该项资料未收录”，不要用一项代替其他项。"
     ),
 }
 
@@ -161,11 +167,11 @@ _FACTUAL_FEWSHOT = (
 )
 
 
-def prompt_for(intent):
+def prompt_for(intent, include_fewshot: bool = True):
     base = SYSTEM_PROMPT
     hint = _INTENT_HINTS.get(intent)
     text = base + ("\n" + hint if hint else "")
-    if intent == "factual":
+    if intent == "factual" and include_fewshot:
         text += _FACTUAL_FEWSHOT
     return text
 
@@ -197,33 +203,37 @@ def build_context(results):
     """把检索结果组装成带编号的上下文。
 
     - **上下文保留全部分块**（同一页面的多个块都要送给模型，否则会漏掉关键句）；
-    - **来源表按 URL 去重**（避免同一页面在引用里重复显示）；
+    - **引用编号与来源表统一**（P0）：编号按来源（同一 URL/附件只占一个编号）分配，
+      同一页面的多个块共用同一个 [n]，模型句末的 [n] 与来源表第 n 条一一对应；
+    - **来源表按 URL/附件去重**（避免同一页面在引用里重复显示）；
     - 来源带 domain/level/crawled_at，哈希文件名优先显示可读中文标题。
     """
     from urllib.parse import urlparse
     lines = []
     sources = []
-    seen_urls = set()
-    for i, (doc, score) in enumerate(results, start=1):
+    url_ids = {}
+    for doc, score in results:
         title = doc.get("title") or doc.get("url", "")
         if _UUID_TITLE_RE.match(title) and doc.get("source_title"):
             title = doc["source_title"]
-        lines.append(f"[{i}]（来源：{title}）\n{doc['text']}")
-        key = _norm_url(doc.get("url", ""))
-        if key in seen_urls:
-            continue
-        seen_urls.add(key)
         url = doc.get("url", "")
-        sources.append({"id": len(sources) + 1, "title": title,
-                        "url": url,
-                        "local_path": doc.get("local_path", ""),
-                        "is_file": doc.get("is_file", False),
-                        "score": round(score, 4),
-                        "category": doc.get("category", ""),
-                        "domain": doc.get("source_domain")
-                        or (urlparse(url).hostname or "").lower(),
-                        "level": doc.get("source_level") or _source_level(url),
-                        "crawled_at": doc.get("crawled_at", "")})
+        local_path = doc.get("local_path", "")
+        key = _norm_url(url) or local_path or f"doc:{doc.get('id', '')}"
+        sid = url_ids.get(key)
+        if sid is None:
+            sid = len(sources) + 1
+            url_ids[key] = sid
+            sources.append({"id": sid, "title": title,
+                            "url": url,
+                            "local_path": local_path,
+                            "is_file": doc.get("is_file", False),
+                            "score": round(score, 4),
+                            "category": doc.get("category", ""),
+                            "domain": doc.get("source_domain")
+                            or (urlparse(url).hostname or "").lower(),
+                            "level": doc.get("source_level") or _source_level(url),
+                            "crawled_at": doc.get("crawled_at", "")})
+        lines.append(f"[{sid}]（来源：{title}）\n{doc['text']}")
     return "\n\n".join(lines), sources
 
 
@@ -236,8 +246,12 @@ def extract_sentences(query, text, max_len=400):
     """从资料原文中抽取与问题最相关的句子，并剔除网页导航/标题样板，供降级回答使用。"""
     # 泛词（学校名/“学校”等）与虚词不参与重叠计算，避免任何句子都“沾边”
     q_terms = set(tokenize(query)) - _GENERIC_TERMS - _QUERY_STOP
-    is_count = bool(re.search(r"几个|多少|几人|几种|几座|几栋|几间|几层", query))
-    parts = re.split(r"(?<=[。！？；])|\n", text or "")
+    is_count = bool(re.search(r"几个|多少|几人|几种|几座|几栋|几幢|几间|几层", query))
+    is_year = bool(re.search(r"哪一?年|哪年|几几年|何时|什么时候", query or ""))
+    _YEAR_EVENTS = ("更名", "改名", "成立", "建校", "创办", "创建", "合并", "建立", "组建",
+                    "升格", "迁址", "定名", "设立", "并入", "开始")
+    q_events = [w for w in _YEAR_EVENTS if w in (query or "")]
+    parts = re.split(r"(?<=[。！？；])|\n", _flatten_text(text or ""))
     scored = []
     for p in parts:
         p = p.strip()
@@ -271,7 +285,7 @@ def extract_sentences(query, text, max_len=400):
         if is_count and re.search(r"(会议|协议|纪要|续签|决定|表决|部署|座谈|研讨"
                                   r"|活动|赠饮|伴手礼|教师节|节日|庆祝|抽奖|慰问)", p):
             continue
-        overlap = sum(1 for t in tokenize(p) if t in q_terms)
+        overlap = sum(1 for t in tokenize(p) if len(t) >= 2 and t in q_terms)
         if overlap <= 0:
             continue  # 与问题毫无交集的句子不作为答案（避免“答非所问”）
         scored.append((overlap, p))
@@ -281,6 +295,14 @@ def extract_sentences(query, text, max_len=400):
     if is_count:
         scored.sort(key=lambda x: (x[0] + (0.5 if re.search(r"\d|[一二三四五六七八九十]", x[1]) else 0)),
                     reverse=True)
+    elif is_year:
+        # 年份类问题（哪一年更名/何时成立）：优先含 4 位年份且命中事件词的句子
+        with_year = [x for x in scored if re.search(r"(?:19|20)\d{2}", x[1])]
+        if with_year:
+            with_year.sort(key=lambda x: (x[0] + (2 if any(w in x[1] for w in q_events) else 0)),
+                           reverse=True)
+            return with_year[0][1][:max_len]
+        scored.sort(key=lambda x: x[0], reverse=True)
     else:
         scored.sort(key=lambda x: x[0], reverse=True)
     best = max(o for o, _ in scored)
@@ -327,6 +349,45 @@ def core_terms(query):
 _GATE_STOP = {"假设", "不变", "情况下", "按照", "根据", "当前", "目前", "以上", "如果",
               "最近", "近期", "最新", "现在", "如今", "最近几年"}
 
+# 数量诉求词（几栋/多少座/多少人…）：命中主题词不够，还要有“数字+量词”的数值证据（P0）
+_ASK_COUNT_RE = re.compile(
+    r"(?:几|多少)\s*([栋幢座间个名人位所台辆门层类种套项条册部元亩])|数量|总数|几多")
+_ASK_COUNT_UNITS = "栋幢座间个名人位所台辆门层类种套项条册部元亩"
+_NUM_UNIT_RE = r"(?:\d[\d,]*(?:\.\d+)?|[一二两三四五六七八九十百千万]+)"
+
+
+def _count_unit(query: str) -> str:
+    """提取数量问句里的量词（几栋→栋、多少座→座），无法确定返回空串。"""
+    m = re.search(r"(?:几|多少)\s*([" + _ASK_COUNT_UNITS + r"])", query or "")
+    return m.group(1) if m else ""
+
+
+def count_evidence(query: str, pool: str) -> dict:
+    """数量类问题的“数值证据”检查（P0）。
+
+    问“几栋/多少座/多少人”时，候选文本里必须出现『数字+量词』并与主题词同句；
+    仅命中“仙林/校区/宿舍”这类主题词不算覆盖（避免用学生宿舍管理规定凑答案）。
+    """
+    q = query or ""
+    if not _ASK_COUNT_RE.search(q):
+        return {"required": False, "ok": True, "unit": "", "hits": 0}
+    unit = _count_unit(q)
+    themes = [t for t in core_terms(q)
+              if t not in _GATE_STOP and len(t) >= 2
+              and not re.fullmatch(r"(?:几|多少).+", t)
+              and not re.fullmatch(r"[栋幢座间位所台辆层类套项条册]+", t)]
+    text = pool or ""
+    if not text:
+        return {"required": True, "ok": False, "unit": unit, "hits": 0}
+    pat = re.compile(_NUM_UNIT_RE + r"\s*" + re.escape(unit)) if unit else re.compile(_NUM_UNIT_RE)
+    hits = 0
+    for sent in re.split(r"[。！？；\n]", text):
+        if not pat.search(sent):
+            continue
+        if not themes or any(t in sent for t in themes):
+            hits += 1
+    return {"required": True, "ok": hits > 0, "unit": unit, "hits": hits}
+
 
 def relevance_gate(query, results, min_coverage=0.6, min_matched=3, intent=None):
     """相关性门控：dense 绝对分数对中文长句几乎没有区分度（无关问题也可达 0.68），
@@ -340,7 +401,8 @@ def relevance_gate(query, results, min_coverage=0.6, min_matched=3, intent=None)
     """
     terms = [t for t in core_terms(query) if t not in _GATE_STOP]
     if not terms:
-        return {"ok": True, "coverage": 1.0, "terms": [], "matched": []}
+        return {"ok": True, "coverage": 1.0, "terms": [], "matched": [],
+                "count_required": False, "count_ok": None}
     pool = " ".join((doc.get("text") or "") for doc, _score in (results or []))
     matched = [t for t in terms if t in pool]
     cov = len(matched) / len(terms)
@@ -350,8 +412,20 @@ def relevance_gate(query, results, min_coverage=0.6, min_matched=3, intent=None)
     # 问题只剩 1~2 个主题词时，命中其中任一个即算覆盖（避免 1/2=0.5 被 0.6 误拒）
     if len(terms) <= 2 and matched:
         ok = True
+    # 数量类问题：必须有「数字+量词」且与主题词同句的数值证据（P0）
+    ce = count_evidence(query, pool)
+    if ok and ce["required"] and not ce["ok"]:
+        # 统计/人数页本身就是数量证据（表格数字常无“人/栋”等量词，如“XX拟录取人数统计”）
+        titles = " ".join((doc.get("title") or "") for doc, _ in (results or []))
+        themes = [t for t in terms if not re.match(r"^(?:几|多少)", t)]
+        if re.search(r"(人数|数量|统计|一览表)", titles) and any(t in titles for t in themes):
+            ce = {**ce, "ok": True}
+        else:
+            ok = False
     return {"ok": ok, "coverage": round(cov, 2),
-            "terms": terms, "matched": matched}
+            "terms": terms, "matched": matched,
+            "count_required": ce["required"],
+            "count_ok": ce["ok"] if ce["required"] else None}
 
 
 _NUM_STOP_TERMS = {"接收", "关于", "包括", "具有", "达到", "其中", "应该", "需要", "可以", "以及", "进行"}
@@ -378,11 +452,31 @@ def numeric_extract(query, context, max_len=90):
     want_person = bool(re.search(r"多少[人名生]|几人|几名|人数|学生数|在校生", query or ""))
     want_area = bool(re.search(r"面积|平方米", query or ""))
     want_money = bool(re.search(r"多少钱|金额|学费|住宿费|费用|收费|总费用", query or ""))
+    ask_unit = _count_unit(query or "")   # 问“多少册/几栋/几人”时的目标量词
     _BAD_AFTER = "楼室厅号栋层座馆路"
     sents = [x.strip() for x in re.split(r"(?<=[。！？；])|\n", context or "") if x.strip()]
+    # 限定词过滤（如“学术型硕士”不得取到“专业学位硕士 10000”）：先圈定满足限定词的句子
+    q0 = query or ""
+    qualifiers = [k for k in ("学术", "专业学位", "专业硕士", "专业型", "非全日制",
+                              "博士", "硕士", "全日制") if k in q0]
+    ban = []
+    if "学术" in q0 and not any(k in q0 for k in ("专业学位", "专业硕士", "专业型")):
+        ban += ["专业学位", "专业硕士", "专业型", "MPAcc"]
+    if any(k in q0 for k in ("专业学位", "专业硕士", "专业型")) and "学术" not in q0:
+        ban += ["学术型", "学术学位"]
+    if "非全日制" not in q0 and "全日制" in q0:
+        ban += ["非全日制"]
+
+    def _qual_ok(sent: str) -> bool:
+        if any(b in sent for b in ban):
+            return False
+        return all(qk in sent for qk in qualifiers) if qualifiers else True
+
+    qualified = [s for s in sents if _qual_ok(s)]
+    scan_sents = qualified if qualified else sents
     ask_count = bool(re.search(r"多少|几[个名人]?|总数|合计|共计|总计|规模|数量", query or ""))
     if ask_count and any(t in (context or "") for t in terms):
-        for sent in sents:
+        for sent in scan_sents:
             if len(sent) < 4 or _BOILER_RE.search(sent):
                 continue
             mt = _TOTAL_RE.search(sent)
@@ -393,35 +487,47 @@ def numeric_extract(query, context, max_len=90):
                 if not unit and re.search(r"多少[人名]|人数|几人|几名", query or ""):
                     unit = "人"
                 return (prefix + mt.group(1) + (mt.group(2) or "") + unit)[:max_len]
-    for sent in sents:
+    for sent in scan_sents:
         if len(sent) < 5 or _BOILER_RE.search(sent):
             continue
         for t in terms:
-            m = re.search(
-                re.escape(t) + r"\s*[:：]?\s*(\d[\d,.]*)\s*(余|多)?\s*"
-                r"(万余册|余万册|万册|万余|余万|万|册|个|人|名|年|元|平方米|门|项|台|套|间)?",
-                sent)
-            if not m:
-                continue
-            suffix = m.group(3) or ""
-            # “接收2026年”这类 4 位年份+年 不是数量
-            if suffix == "年" and re.fullmatch(r"(?:19|20)\d{2}", m.group(1)):
-                continue
-            # 单位/量词必须与问题所求一致（人数→人/名；面积→平方米；金额→元）
-            if want_person and suffix not in ("人", "名"):
-                continue
-            if want_area and suffix not in ("平方米",):
-                continue
-            if want_money and suffix not in ("元",):
-                continue
-            # 数字后面紧跟“楼/室/号/栋/层/路”等是房号/门牌/地址，不是数量
-            after = sent[m.end():m.end() + 2]
-            if after and after[0] in _BAD_AFTER:
-                continue
-            if not suffix and re.search(r"\d$", m.group(1)) and len(m.group(1)) >= 3 \
-                    and re.search(r"[楼室号栋层]", sent[max(0, m.end() - 1):m.end() + 3]):
-                continue
-            return (t + m.group(1) + (m.group(2) or "") + suffix)[:max_len]
+            pat = (re.escape(t) + r"\s*[:：]?\s*(\d[\d,.]*)\s*(余|多)?\s*"
+                   r"(万余册|余万册|万册|万余|余万|万|册|个|人|名|年|元|平方米|门|项|台|套|间|"
+                   r"栋|幢|座|层|类|种|条|位|所|辆|部|亩|%|％)?")
+            for m in re.finditer(pat, sent):
+                # 局部限定窗口（表格式文本常把多行并成一句）：排除冲突口径，要求限定词就近出现
+                if qualifiers or ban:
+                    win = sent[max(0, m.start() - 16):m.start()] + t + m.group(1) \
+                        + (m.group(3) or "") + sent[m.end():m.end() + 12]
+                    if any(b in win for b in ban):
+                        continue
+                    if qualifiers and not all(qk in win for qk in qualifiers):
+                        continue
+                suffix = m.group(3) or ""
+                # “接收2026年”这类 4 位年份+年 不是数量
+                if suffix == "年" and re.fullmatch(r"(?:19|20)\d{2}", m.group(1)):
+                    continue
+                # 目标量词必须一致：问“多少册”时“规则2.”这类条款序号/无单位数字不是答案
+                if ask_unit and suffix != ask_unit and not (ask_unit in ("人", "名") and suffix in ("人", "名")):
+                    continue
+                # 单位/量词必须与问题所求一致（人数→人/名；面积→平方米；金额→元）
+                if want_person and suffix not in ("人", "名"):
+                    continue
+                if want_area and suffix not in ("平方米",):
+                    continue
+                if want_money and suffix not in ("元",):
+                    continue
+                # 数字后面紧跟“楼/室/号/栋/层/路”等是房号/门牌/地址，不是数量
+                after = sent[m.end():m.end() + 2]
+                if after and after[0] in _BAD_AFTER:
+                    continue
+                if not suffix and re.search(r"\d$", m.group(1)) and len(m.group(1)) >= 3 \
+                        and re.search(r"[楼室号栋层]", sent[max(0, m.end() - 1):m.end() + 3]):
+                    continue
+                tail = ""
+                if suffix in ("%", "％") and sent[m.end():m.end() + 2] == "以内":
+                    tail = "以内"
+                return (t + m.group(1) + (m.group(2) or "") + suffix + tail)[:max_len]
     return None
 
 
@@ -531,8 +637,13 @@ def school_fact(query):
     if not query:
         return None
     q = query
+    # 学院口径/多学院对比/占比问题不套用“全校在校生总人数”等学校级数字
+    if re.search(r"(两院|各学院|每个学院|分学院|按学院|学院简介口径|学院概况口径)", q):
+        return None
     # 具体学院/单位（计算机学院、通信学院、教务处、图书馆…）→ 不用学校整体数据
-    if _COLLEGE_RE.search(q) and not re.search(r"全校|学校整体|学校共有|学校现有", q):
+    # 例外：学校更名沿革（“由南京邮电学院更名为南京邮电大学”）里的“学院”是旧校名
+    _rename_hist = bool(re.search(r"更名|改名", q)) and "南京邮电学院" in q
+    if _COLLEGE_RE.search(q) and not _rename_hist and not re.search(r"全校|学校整体|学校共有|学校现有", q):
         return None
     # 具体设施（快递点/食堂/宿舍…）的“在哪/有没有”不套用学校地址规则
     if _FACILITY_RE.search(q) and "地址" not in q:
@@ -571,6 +682,10 @@ def school_fact(query):
         (("前身", "成立", "建校", "哪年"),
          [(r"前身是\s*([^。]{5,120})", "学校前身：{}"),
           (r"(\d{4})\s*年诞生", "学校起源于{}年")], "intro"),
+        # 更名年份（“哪一年更名为南京邮电大学”）：从学校沿革/简介取数
+        (("更名", "改名"),
+         [(r"(\d{4})\s*年[^。；]{0,14}?更名为南京邮电大学(?!体育部|图书馆|学院)",
+           "学校于{}年更名为南京邮电大学")], "full"),
         # 211/985 属性：资料未明确时，给出已知事实并如实说明（部分回答，不编造）
         (("211", "985"),
          [(r"(国家[“\"']?双一流[”\"']?建设高校)",
@@ -602,7 +717,8 @@ def school_fact(query):
         # 守卫 1.5：通用地址分支必须是“问地址/位置”，排除“在哪里查/查看/公示/办理…”这类问办事入口
         if kws == ("地址", "在哪", "位置"):
             if re.search(r"(查|查看|查询|公示|公布|发布|下载|办理|申请|报名|预约|获取|领取|打印|"
-                         r"缴费|上传|提交|填写|检索|搜索|看|找|选课|缴费)", q):
+                         r"缴费|上传|提交|填写|检索|搜索|看|找|选课|缴费|哪一?年|哪年|几几年|何时|"
+                         r"什么时候)", q):
                 continue
             if not re.search(r"(地址|在哪|哪里|哪儿|位置|怎么走|怎么去|位于|地点|门牌)", q):
                 continue
@@ -619,6 +735,9 @@ def school_fact(query):
             body = _full_text()
         if not body:
             continue
+        # 更名沿革句常被硬换行拆成“2005\n年\n4\n月…”，匹配前去掉换行
+        if kws == ("更名", "改名"):
+            body = re.sub(r"\s*\n\s*", "", body)
         # “几个校区，分别什么地址”→ 聚合全部校区地址（每校区取首个完整门牌地址）
         if kws == ("地址", "在哪", "位置") and ("校区" in q or "分别" in q):
             addrs = re.findall(r"(仙林|三牌楼|锁金村)校区地址[：:]\s*([^。\n]{4,40})", body)
@@ -683,6 +802,33 @@ def is_refusal_text(text):
     if re.search(r"\d|第[一二三四五六七八九十百]+条", body):
         return False
     return len(body) < 12
+
+
+_INSUFFICIENT_DECL_RE = re.compile(
+    r"(?:资料(?:中)?(?:未|没有)(?:直接)?(?:收录|提及|覆盖|找到)|未直接收录|资料未覆盖|"
+    r"资料不足|暂无(?:相关)?(?:统计|数据|记载))")
+_INSUFFICIENT_ADVICE_RE = re.compile(
+    r"(?:建议|可(?:以)?(?:向|到|通过|拨打|咨询|查看|登录|关注|联系)|以(?:学校)?官方|请以|为准)")
+
+
+def is_insufficient_text(text: str) -> bool:
+    """答案是否在告知“资料不足/未收录”（用于 insufficient 标记，不改变答案本身）。
+
+    与 is_refusal_text 的区别：允许先给出一般性建议（答案优先），只要声明了资料缺口
+    就应标记 insufficient=True，避免“未直接收录+建议查询”被误判成有据的完整答案。
+    """
+    t = (text or "").strip()
+    if not t:
+        return True
+    if is_refusal_text(t):
+        return True
+    m = _INSUFFICIENT_DECL_RE.search(t)
+    if not m:
+        return False
+    # 声明出现在结论区（前 120 字）即视为资料不足；出现在正文靠后时要求同时给出查询建议
+    if m.start() < 120:
+        return True
+    return bool(_INSUFFICIENT_ADVICE_RE.search(t))
 
 
 # 忠实度核查用的停用词（功能词/套话，不参与“是否有据”判断）
@@ -895,7 +1041,7 @@ def build_messages(system, history, ctx, query):
                     int((config.LLM_N_CTX - config.LLM_MAX_TOKENS - 64) * 1.3))
     # 1) 历史优先（从新到旧），最多占 28% 预算；最近一轮尽量保底
     hist = list(history or [])[-config.MAX_HISTORY_TURNS:]
-    hist_cap = int(max_chars * 0.28)
+    hist_cap = int(max_chars * 0.25)
     picked, used = [], 0
     for h in reversed(hist):
         qh = (h.get("q") or "").strip()
@@ -1021,6 +1167,8 @@ def split_questions(text):
 # 子问拆分用：含这些疑问诉求的短句才视为独立子问
 _INTERROG_RE = re.compile(r"多少|几[个栋座册人项]?|什么|哪些|哪一|哪里|哪儿|谁|是否|吗|"
                           r"怎么|如何|有没有|是不是|几点|几月|哪年")
+# 后句含指代（前三者/两院/前者…）时必须与前句合并，拆分后语义不完整（如分段计算题）
+_ANAPHORA_RE = re.compile(r"(前三者|前两者|前二者|前者|后者|两院|三院|上述|该院|该校|它们)")
 
 
 def split_sub_questions(text, max_subs=3):
@@ -1035,12 +1183,16 @@ def split_sub_questions(text, max_subs=3):
         return []
     base = split_questions(t)
     if len(base) >= 2:
+        if any(_ANAPHORA_RE.search(s) for s in base[1:]):
+            return [t]
         subs = [s for s in base if s.strip()]
         if len(subs) > max_subs:
             subs = subs[:max_subs - 1] + ["；".join(subs[max_subs - 1:])]
         return subs
     segs = [s.strip(" ，,；;") for s in re.split(r"[，,；;]", t) if s.strip(" ，,；;")]
     if len(segs) < 2:
+        return [t]
+    if any(_ANAPHORA_RE.search(s) for s in segs[1:]):
         return [t]
     if not all(len(s) >= 5 for s in segs) or sum(1 for s in segs if _INTERROG_RE.search(s)) < 2:
         return [t]
@@ -1069,254 +1221,184 @@ def _prov_tail(title, note=""):
     return ("\n\n（口径：%s）" % "；".join(bits)) if bits else ""
 
 
+class _RetrieverCompat:
+    """``RAGService.retrieval`` 的只读兼容门面（旧脚本读取 ``pipe.retriever.size``）。"""
+
+    def __init__(self, service):
+        object.__setattr__(self, "_service", service)
+
+    @property
+    def size(self):
+        try:
+            _run_coro(self._service.retrieval.ensure_loaded())
+        except Exception:  # noqa: BLE001
+            pass
+        return int(getattr(self._service.retrieval, "index_size", 0) or 0)
+
+
+def _run_coro(coro):
+    """同步代码里执行协程：无事件循环时 asyncio.run；已在循环内则放到临时线程。"""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    box: dict = {}
+
+    def _runner():
+        try:
+            box["result"] = asyncio.run(coro)
+        except BaseException as exc:  # noqa: BLE001
+            box["error"] = exc
+
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+    t.join()
+    if "error" in box:
+        raise box["error"]
+    return box.get("result")
+
+
 class RAGPipeline:
-    def __init__(self, retriever=None, llm=_UNSET):
-        self.retriever = retriever or Retriever()
-        self.llm = get_llm() if llm is _UNSET else llm
+    """CLI / 脚本兼容门面：唯一业务实现是 ``app.services.rag_service.RAGService``（P2-4）。
+
+    以前这里有一份与 Web 并行的检索→门控→生成实现；现在 ``answer()`` 直接委托
+    ``RAGService.answer()``（流式则桥接 ``stream_events``），保证 CLI 自测与 Web
+    同题结果一致。``retriever`` / ``llm`` 仅为 legacy 与旧脚本保留只读属性。
+    """
+
+    def __init__(self, retriever=None, llm=None):
+        self._service = None
+
+    @property
+    def service(self):
+        if self._service is None:
+            # 延迟导入：src.rag 被 app.services.rag_service 导入，顶层 import 会循环
+            from app.api.deps import get_rag_service
+            self._service = get_rag_service()
+        return self._service
+
+    @property
+    def retriever(self):
+        return _RetrieverCompat(self.service)
+
+    @retriever.setter
+    def retriever(self, _value):
+        # 旧 legacy/engine.py 重建索引后会直接赋值；索引热替换由 RetrievalService 负责
+        pass
+
+    @property
+    def llm(self):
+        return self.service.backend
 
     def retrieve(self, query, top_k=None):
-        return self.retriever.search(query, top_k)
+        return _run_coro(self._retrieve_async(query, top_k))
+
+    async def _retrieve_async(self, query, top_k=None):
+        await self.service.retrieval.ensure_loaded()
+        results, _conf = await self.service.retrieval.search_with_conf(query, top_k)
+        return results
 
     def answer(self, query, top_k=None, stream=False, cancel_event=None,
                history=None, max_tokens=None):
-        """对外入口：自动拆分"多问题一条消息"，逐个作答后合并。"""
-        subs = split_questions(query)
-        if len(subs) < 2:
-            return self._answer_single(query, top_k, stream, cancel_event, history, max_tokens)
-        results = [self._answer_single(s, top_k, False, cancel_event, history, max_tokens)
-                   for s in subs]
-        parts, sources, insuf = [], [], False
-        for i, (s, r) in enumerate(zip(subs, results), 1):
-            parts.append(f"{i}. {s}\n   {r.get('answer', '')}")
-            sources.extend(r.get("sources") or [])
-            if r.get("insufficient"):
-                insuf = True
-        combined = "\n\n".join(parts)
+        """对外入口（同步）：非流式委托 ``RAGService.answer``；``max_tokens`` 保留兼容不再生效。"""
         if stream:
-            state = {"faithful": True, "final": combined,
-                     "cancelled": False, "timeout": False}
-            def gen():
-                yield combined
-            return {"stream": gen(), "sources": sources, "insufficient": insuf,
-                    "top_score": 1.0, "state": state}
-        return {"answer": combined, "sources": sources,
-                "insufficient": insuf, "top_score": 1.0}
+            return self._stream_answer(query, top_k=top_k, history=history,
+                                       cancel_event=cancel_event)
+        res = _run_coro(self._answer_async(query, top_k=top_k, history=history))
+        res.setdefault("top_score", 0.0)
+        res.setdefault("extractive", False)
+        return res
 
-    def _answer_single(self, query, top_k=None, stream=False, cancel_event=None,
-                       history=None, max_tokens=None):
-        """单问题作答（内部使用）。返回 dict: {answer, sources, insufficient, top_score, ...}。
+    async def _answer_async(self, query, top_k=None, history=None):
+        return await self.service.answer(query, history=history, top_k=top_k)
 
-        history: 多轮历史 [{"q":..., "a":...}, ...]（旧→新）。仅用于检索改写与 messages 组装，
-        不参与忠实度核查。
-        """
-        # 元问题（如“你能做什么”）直接作答，不走检索/生成
-        if is_capability_query(query):
-            return {"answer": CAPABILITY_ANSWER, "sources": [],
-                    "insufficient": False, "top_score": 1.0}
-        # 结构化直答路径：统一走 app/services/structured_service（查表/计算/学校级指标），
-        # 避免 CLI 与 Web 服务两套规则漂移（REQ-06）。
-        try:
-            from app.services.structured_service import structured_answer
-            structured = structured_answer(query)
-            if structured:
-                return structured
-        except Exception:  # noqa: BLE001
-            log.exception("结构化路径异常，回退通用 RAG：query=%s", (query or "")[:40])
-        from .intent import classify_intent, classify_intent_mode
-        # 意图路由：默认规则优先、LLM 兜底（config.INTENT_MODE 可切 llm/rule）
-        intent = (classify_intent_mode(query, self.llm)
-                  if self.llm is not None else classify_intent(query))
-        if intent == "oos":
-            return {"answer": "该问题超出本系统的资料范围。", "sources": [],
-                    "insufficient": True, "top_score": 0.0, "intent": intent}
+    def _stream_answer(self, query, top_k=None, history=None, cancel_event=None):
+        """把 ``RAGService.stream_events`` 桥接为同步生成器（legacy/engine.py 兼容）。"""
+        import queue
 
-        # 追问改写：短问/指代时拼上一问，仅用于检索（回答仍用原问题）
-        retrieval_query = rewrite_query(query, history)
-        results = self.retrieve(retrieval_query, top_k)
-        # REQ-01：dense 绝对分数对中文长句无区分度，统一改用核心词覆盖率门控
-        min_cov = getattr(config, "GATE_MIN_COVERAGE", 0.6)
-        if re.search(r"还是|或者", query):
-            min_cov = min(min_cov, 0.5)
-        gate = relevance_gate(query, results, min_cov)
-        conf = self.retriever.raw_confidence(retrieval_query)
-        conf_score = (conf.get("dense") if conf.get("dense_enabled")
-                      else conf.get("bm25", 0.0)) or 0.0
-        if not results or not gate["ok"]:
-            return {
-                "answer": build_refusal(missing="与该问题直接相关的信息"),
-                "sources": [],
-                "insufficient": True,
-                "top_score": conf_score,
-                "intent": intent,
-            }
+        q: "queue.Queue" = queue.Queue()
+        state = {"faithful": True, "final": None, "cancelled": False, "timeout": False}
+        sources: list = []
 
-        ctx, sources = build_context(results)
-        system = prompt_for(intent)
-
-        # 数值题：优先确定性抽取（学校简介正则 / 主题词+数字），比让 0.6B 猜更可靠
-        if intent == "numeric":
-            sf = school_fact(query)
-            if sf:
-                return {"answer": sf + _prov_tail("南京邮电大学学校简介", "数据截至该页面发布时"),
-                        "sources": sources,
-                        "insufficient": False, "top_score": conf_score,
-                        "intent": intent, "extractive": True}
-            ne = numeric_extract(query, ctx)
-            if ne:
-                return {"answer": ne, "sources": sources,
-                        "insufficient": False, "top_score": conf_score,
-                        "intent": intent, "extractive": True}
-
-        # 大模型不可用时的兜底：抽取最相关段落（剔除网页导航样板）
-        if self.llm is None:
-            doc = results[0][0]
-            snippet = extract_sentences(query, doc.get("text") or "")
-            return {
-                "answer": "（本地大模型不可用，已从资料中抽取最相关段落）\n" + snippet,
-                "sources": sources, "insufficient": False,
-                "top_score": conf_score, "extractive": True, "intent": intent,
-            }
-
-        messages = build_messages(system, history, ctx, query)
-        refusal = build_refusal(missing="与该问题直接相关的信息")
-
-        def _soft_finalize(final):
-            """软校验：高风险无据才拒答；低置信用标注；模型拒答/无数字时抽取兜底。"""
-            ok, reason, high_risk = faithfulness_verdict(final, ctx, query)
-            if not ok and high_risk:
-                return refusal, False
-            if not ok and not high_risk:
-                note = "（注：该结论未在资料中直接给出，请以原文为准）"
-                return (final + note) if final else final, True
-            refused = is_refusal_text(final)
-            if intent == "numeric" and (refused or reason == "number_not_in_context"
-                                        or not re.search(r"\d", final or "")):
-                ne = numeric_extract(query, ctx)
-                if ne:
-                    return ne, True
-            if refused:
-                doc = results[0][0]
-                # 1) 先在检索结果（前 3 篇）里找相关原文
-                combined = "\n".join((d.get("text") or "") for d, _ in results[:3])
-                snippet = extract_sentences(query, combined)
-                src_doc = doc
-                # 2) 仍没有 → 全文兜底（数据可能在被遗漏的页面）
-                if not (snippet and len(snippet) >= 8) and intent in ("factual", "numeric", "list", "table"):
-                    ft_snippet = extract_sentences(query, _full_text())
-                    if ft_snippet and len(ft_snippet) >= 8:
-                        snippet = ft_snippet
-                        src_doc = {"title": "南京邮电大学公开网站", "url": "", "is_file": False}
-                ref = source_ref(src_doc)
-                title = src_doc.get("title") or ""
-                tail = f"\n（来源：{title}｜{ref}）" if ref else (f"\n（来源：{title}）" if title else "")
-                if snippet and len(snippet) >= 8:
-                    return "资料记载如下：\n" + snippet + tail, True
-                # 没有可用正文：给“未收录 + 来源指路”，而不是丢回一串页面标题
-                head = "资料中未收录与该问题直接相关的正文"
-                return (head + tail) if tail else head, True
-            return final, True
-
-        if stream:
-            # 流式：边流边累计；支持超时/取消；结束后做软校验
-            state = {"faithful": True, "final": None,
-                     "cancelled": False, "timeout": False}
-            def gen():
-                buf = []
-                start = time.time()
-                inner = self.llm.generate_messages(messages, stream=True, max_tokens=max_tokens)
+        def _worker():
+            async def _run():
+                text: list[str] = []
+                agen = self.service.stream_events(query, history=history, top_k=top_k)
                 try:
-                    for piece in inner:
+                    async for ev in agen:
                         if cancel_event is not None and cancel_event.is_set():
                             state["cancelled"] = True
                             break
-                        if time.time() - start > config.LLM_TIMEOUT:
-                            state["timeout"] = True
-                            break
-                        buf.append(piece)
-                        yield piece
+                        kind = ev.get("event")
+                        if kind == "delta":
+                            piece = ev.get("text") or ""
+                            text.append(piece)
+                            q.put(("chunk", piece))
+                        elif kind == "sources":
+                            sources.clear()
+                            sources.extend(ev.get("sources") or [])
+                        elif kind == "done":
+                            state["faithful"] = bool(ev.get("faithful", True))
+                            state["final"] = "".join(text)
+                        elif kind == "error":
+                            q.put(("error", ev.get("message") or "error"))
                 finally:
-                    # 关键：取消/提前结束时立即关闭底层生成器，
-                    # 释放 llama 上下文，避免下一条请求与之并发导致回答被截断
                     try:
-                        inner.close()
-                    except Exception:
+                        await agen.aclose()
+                    except Exception:  # noqa: BLE001
                         pass
-                final = clean_answer("".join(buf))
-                if state["timeout"]:
-                    final = (final + "（已超时，停止生成）") if final else "（生成超时，请稍后重试或换个问法）"
-                streamed = final
-                final2, ok = _soft_finalize(final)
-                # 流式禁止“变短替换”：已输出的内容不能被更短的文本覆盖，只能追加
-                if len(final2) >= len(streamed):
-                    final = final2
-                elif final2 and final2 not in streamed:
-                    final = streamed + "\n\n" + final2
-                state["faithful"] = ok
-                state["final"] = final
-            return {"stream": gen(), "sources": sources, "insufficient": False,
-                    "top_score": conf_score, "state": state, "intent": intent}
+                state["final"] = "".join(text)
+                q.put(("end", None))
 
-        answer = clean_answer(self.llm.generate_messages(messages, max_tokens=max_tokens))
-        answer, ok = _soft_finalize(answer)
-        return {"answer": answer, "sources": sources,
-                "insufficient": is_refusal_text(answer),
-                "top_score": conf_score, "intent": intent}
+            try:
+                asyncio.run(_run())
+            except Exception as exc:  # noqa: BLE001
+                q.put(("error", str(exc)))
+                q.put(("end", None))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+        def _gen():
+            while True:
+                kind, payload = q.get()
+                if kind == "end":
+                    break
+                if kind == "chunk":
+                    yield payload
+                elif kind == "error":
+                    raise RuntimeError(payload)
+
+        return {"stream": _gen(), "sources": sources, "state": state,
+                "insufficient": False, "top_score": 0.0, "intent": "unknown"}
 
 
 _pipeline = None
 _pipeline_lock = threading.Lock()
-_dense_available = None   # None=未知, True/False=已判定
-_llm_available = None     # None=未知, True/False=已判定
 
 
 def dense_available():
-    return _dense_available
+    """兼容旧接口：当前检索服务是否启用稠密向量（未知/未加载返回 None）。"""
+    try:
+        from app.api.deps import get_retrieval_service
+        return bool(get_retrieval_service().status().get("dense_ok"))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def llm_available():
-    return _llm_available
+    """兼容旧接口：生成后端是否可用（由 LLMService.health 给出）。"""
+    try:
+        from app.api.deps import get_llm_service
+        return bool(get_llm_service().health().get("backend"))
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def get_pipeline():
-    """构建并缓存 RAG 流水线（线程安全）。
-
-    两级降级，确保真机环境“提问-回答”始终可用：
-    - 词向量(torch)加载失败 -> 自动用纯 BM25 检索（只依赖 numpy/jieba）；
-    - 大模型(llama_cpp)加载失败 -> 自动用抽取式回答（最相关资料原文 + 来源）。
-    任何一路失败都不再抛异常阻断，而是带标注地降级。
-    """
-    global _pipeline, _dense_available, _llm_available
+    """返回统一 pipeline 的同步兼容门面（内部委托 RAGService，按需惰性加载）。"""
+    global _pipeline
     if _pipeline is None:
         with _pipeline_lock:
             if _pipeline is None:
-                import sys
-
-                # 1) 词向量：失败则降级为 BM25
-                emb = None
-                try:
-                    from .embedding import get_embedder
-                    emb = get_embedder()
-                    emb.load()
-                    _dense_available = True
-                except Exception as e:
-                    print(f"[rag][warn] 词向量不可用，降级为 BM25 检索：{e}", file=sys.stderr)
-                    emb = None
-                    _dense_available = False
-
-                ret = Retriever()
-                if not ret.load(embedder=emb):
-                    raise RuntimeError("尚未构建索引，请先在“数据采集”页采集并构建索引。")
-
-                # 2) 大模型：失败则降级为抽取式回答
-                llm = None
-                try:
-                    llm = get_llm()
-                    llm.load()
-                    _llm_available = True
-                except Exception as e:
-                    print(f"[rag][warn] 本地大模型不可用，降级为抽取式回答：{e}", file=sys.stderr)
-                    llm = None
-                    _llm_available = False
-
-                _pipeline = RAGPipeline(ret, llm)
+                _pipeline = RAGPipeline()
     return _pipeline

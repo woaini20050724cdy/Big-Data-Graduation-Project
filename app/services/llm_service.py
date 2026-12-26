@@ -299,7 +299,15 @@ class LocalBackend:
 
     @property
     def available(self) -> bool:
-        return Path(self.settings.local_model_path).exists()
+        """模型文件存在且已安装 llama-cpp-python 才可用（云端镜像可不装本地推理）。"""
+        if not Path(self.settings.local_model_path).exists():
+            return False
+        try:
+            import importlib.util
+
+            return importlib.util.find_spec("llama_cpp") is not None
+        except Exception:  # noqa: BLE001
+            return False
 
     def _get(self):
         with self._load_lock:

@@ -17,7 +17,6 @@ class EvalStartIn(BaseModel):
     testset: str | None = None
     limit: int | None = Field(default=None, ge=1, le=200)
     max_tokens: int | None = Field(default=None, ge=32, le=1024)
-    comparison: bool = False
     resume: bool = True
 
 

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """确定性问答路径：查表 / 计算 / 学校级指标正则取数。
 
-这些能力在 API 模型下依然更快、更可溯源，因此迁移时原样保留
-（逻辑取自 ``src/rag.py::_answer_single`` 的结构化分支）。
+这些能力在 API 模型下依然更快、更可溯源，因此原样保留；由 RAGService（唯一业务
+实现，及委托它的 RAGPipeline 兼容门面）在检索/生成之前优先调用。
 
 来源统一带 domain / level（L1 学校官网 > L2 考试院 > L3 阳光高考 > L4 新职业网），
 缺失数据返回 missing 语义而不是静默回退。
@@ -56,13 +56,14 @@ def structured_answer(query: str) -> dict | None:
     """命中即返回 {answer, sources, ...}；未命中或数据缺失返回 None。"""
     try:
         from src.rag import _prov_tail, school_fact
-        from src.structured import (area_share, ensure_fresh, fee_calc, format_area,
-                                    format_fee, format_list, format_lookup, format_meta,
+        from src.structured import (area_share, college_compare, ensure_fresh, fee_calc,
+                                    format_area, format_college, format_compare, format_fee,
+                                    format_list, format_lookup, format_meta,
                                     format_plan, format_sum, format_summary,
-                                    format_teacher, format_total, plan_sum,
-                                    score_summary, source_url, table_list,
-                                    table_lookup, table_meta, table_sum,
-                                    table_total, teacher_ratio)
+                                    format_teacher, format_total, format_weighted,
+                                    plan_sum, score_summary, source_url, table_compare,
+                                    table_list, table_lookup, table_meta, table_sum,
+                                    table_total, table_weighted_compare, teacher_ratio)
 
         # 后台重建结构化数据后无需重启：检测到文件变化即清空进程内缓存
         ensure_fresh()
@@ -88,6 +89,17 @@ def structured_answer(query: str) -> dict | None:
             return _hit(format_teacher(ht) + _prov_tail(title, "按专任/外聘/折合教师计算"),
                         [_source(title, url, "本科教学")])
 
+        # 学院口径对比（两院本科/研究生规模、占全校在校生比例）：优先于 school_fact 的“在校生”
+        hc = college_compare(query)
+        if hc:
+            sources = []
+            for i, d in enumerate(hc["details"], 1):
+                s = _source(f"{d['college']}学院简介", d["source_url"], "学院概况")
+                s["id"] = i
+                sources.append(s)
+            return _hit(format_college(hc) + _prov_tail("学院简介", "按各学院简介口径"),
+                        sources)
+
         sf = school_fact(query)
         if sf:
             if "办学性质" in sf:
@@ -111,6 +123,20 @@ def structured_answer(query: str) -> dict | None:
             and not _re.search(r"录取|招生|分数|计划", query)
         if asks_enrollment:
             return None
+
+        # 跨年对比（2026 相比 2025 降低多少分）与加权/简单平均差：先于单表单值查表
+        hcmp = table_compare(query)
+        if hcmp:
+            sources = [_source(t["title"], t["url"], "招生数据") for t in hcmp["tables"]]
+            for i, s in enumerate(sources, 1):
+                s["id"] = i
+            return _hit(format_compare(hcmp) + _prov_tail(
+                "；".join(t["title"] for t in hcmp["tables"]), "按省份/年份/专业对比"),
+                sources)
+        hw = table_weighted_compare(query)
+        if hw:
+            return _hit(format_weighted(hw) + _prov_tail(hw["source_title"], "按录取人数加权"),
+                        [_source(hw["source_title"], hw["source_url"], "招生数据")])
 
         hit = table_lookup(query)
         if hit:

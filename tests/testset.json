@@ -1,98 +1,1033 @@
 [
   {
+    "id": "q01",
+    "domain": "学校概况",
     "question": "南京邮电大学的校训是什么？",
     "gold": "厚德、弘毅、求是、笃行",
-    "source_urls": ["https://www.njupt.edu.cn/17223/list.htm"],
-    "keywords": ["厚德", "弘毅", "求是", "笃行"]
+    "keywords": [
+      "厚德",
+      "弘毅",
+      "求是",
+      "笃行"
+    ],
+    "expect": [
+      [
+        "厚德",
+        "弘毅",
+        "求是",
+        "笃行"
+      ]
+    ],
+    "source_urls": [
+      "https://www.njupt.edu.cn/17223/list.htm"
+    ],
+    "source_aliases": [
+      "https://www.njupt.edu.cn/17220/list.htm"
+    ]
   },
   {
+    "id": "q02",
+    "domain": "学校概况",
     "question": "南京邮电大学的“南邮精神”是什么？",
     "gold": "信达天下，自强不息",
-    "source_urls": ["https://www.njupt.edu.cn/17222/list.htm"],
-    "keywords": ["信达天下", "自强不息"]
+    "keywords": [
+      "信达天下",
+      "自强不息"
+    ],
+    "expect": [
+      [
+        "信达天下",
+        "自强不息"
+      ]
+    ],
+    "source_urls": [
+      "https://www.njupt.edu.cn/17222/list.htm"
+    ],
+    "source_aliases": [
+      "https://www.njupt.edu.cn/17220/list.htm"
+    ]
   },
   {
+    "id": "q03",
+    "domain": "学校概况",
+    "question": "南京邮电大学的前身是什么？诞生于哪一年？",
+    "gold": "1942年诞生于山东抗日根据地的八路军战邮干训班",
+    "keywords": [
+      "1942",
+      "战邮干训班"
+    ],
+    "expect": [
+      [
+        "1942"
+      ],
+      [
+        "战邮干训班"
+      ]
+    ],
+    "source_urls": [
+      "https://www.njupt.edu.cn/17220/list.htm"
+    ]
+  },
+  {
+    "id": "q04",
+    "domain": "学校概况",
     "question": "南京邮电大学在哪一年由南京邮电学院更名为南京邮电大学？",
     "gold": "2005年",
-    "source_urls": ["https://www.njupt.edu.cn/17224/list.htm", "https://www.njupt.edu.cn/17221/list.htm"],
-    "keywords": ["2005"]
+    "keywords": [
+      "2005"
+    ],
+    "expect": [
+      [
+        "2005"
+      ]
+    ],
+    "source_urls": [
+      "https://www.njupt.edu.cn/17220/list.htm"
+    ],
+    "source_aliases": [
+      "https://www.njupt.edu.cn/17224/list.htm",
+      "https://www.njupt.edu.cn/17221/list.htm"
+    ]
   },
   {
+    "id": "q05",
+    "domain": "学校概况",
     "question": "南京邮电大学目前有哪些校区？",
     "gold": "仙林校区、三牌楼校区、锁金村校区",
-    "source_urls": ["https://www.njupt.edu.cn/17220/list.htm"],
-    "keywords": ["仙林", "三牌楼", "锁金村"]
+    "keywords": [
+      "仙林",
+      "三牌楼",
+      "锁金村"
+    ],
+    "expect": [
+      [
+        "仙林",
+        "三牌楼",
+        "锁金村"
+      ]
+    ],
+    "source_urls": [
+      "https://www.njupt.edu.cn/17220/list.htm"
+    ]
   },
   {
+    "id": "q06",
+    "domain": "学校概况",
     "question": "南京邮电大学现有专任教师约多少人？",
-    "gold": "2400余人",
-    "source_urls": ["https://www.njupt.edu.cn/17220/list.htm"],
-    "keywords": ["2400"]
+    "gold": "2500余人",
+    "keywords": [
+      "2500",
+      "专任教师"
+    ],
+    "expect": [
+      [
+        "2500"
+      ]
+    ],
+    "source_urls": [
+      "https://www.njupt.edu.cn/17220/list.htm"
+    ]
   },
   {
+    "id": "q07",
+    "domain": "学校概况",
     "question": "南京邮电大学本科招生专业有多少个？",
     "gold": "52个",
-    "source_urls": ["https://www.njupt.edu.cn/17220/list.htm"],
-    "keywords": ["52"]
+    "keywords": [
+      "52"
+    ],
+    "expect": [
+      [
+        "52个"
+      ],
+      [
+        "52"
+      ]
+    ],
+    "source_urls": [
+      "https://www.njupt.edu.cn/17220/list.htm"
+    ]
   },
   {
-    "question": "南京邮电大学学生工作部（处）负责哪些方面的工作？",
-    "gold": "学风建设、资助工作、心理健康、宿舍管理、就业指导、人民武装等",
-    "source_urls": ["https://xsc.njupt.edu.cn/"],
-    "keywords": ["学风建设", "资助", "心理健康", "宿舍管理", "就业指导"]
+    "id": "q08",
+    "domain": "学校概况",
+    "question": "南京邮电大学是否属于国家“双一流”建设高校？",
+    "gold": "是国家“双一流”建设高校",
+    "keywords": [
+      "双一流"
+    ],
+    "expect": [
+      [
+        "双一流"
+      ]
+    ],
+    "forbid": [
+      "不是国家“双一流”",
+      "并非双一流",
+      "不是双一流"
+    ],
+    "source_urls": [
+      "https://www.njupt.edu.cn/17220/list.htm"
+    ],
+    "source_aliases": [
+      "https://jwc.njupt.edu.cn/_upload/article/files/fd/e1/90d98cee4fc6a6b007f6a40eaa28/97aa85c1-0df8-444f-88fb-6286ea1bf7e1.pdf",
+      "https://zs.njupt.edu.cn/2026/0521/c2562a302356/page.htm",
+      "https://zs.njupt.edu.cn/2562/list.htm"
+    ]
   },
   {
-    "question": "南京邮电大学图书馆为读者提供哪些服务？",
-    "gold": "书刊检索、研读室预约、科技查新、查收查引、原文传递、图书荐购等",
-    "source_urls": ["https://lib.njupt.edu.cn/"],
-    "keywords": ["书刊检索", "研读室预约", "科技查新", "原文传递"]
+    "id": "q09",
+    "domain": "招生录取",
+    "question": "按南京邮电大学2026年普通本科招生章程，学校的办学性质是什么？",
+    "gold": "省属公办高校",
+    "keywords": [
+      "省属公办"
+    ],
+    "expect": [
+      [
+        "省属公办"
+      ],
+      [
+        "公办高校"
+      ]
+    ],
+    "source_urls": [
+      "https://zs.njupt.edu.cn/2026/0521/c2562a302356/page.htm"
+    ],
+    "source_aliases": [
+      "https://zs.njupt.edu.cn/2562/list.htm"
+    ]
   },
   {
-    "question": "根据南京邮电大学2026年各专业录取分数统计，北京普通类信息安全专业的录取人数是多少？",
-    "gold": "2人",
-    "source_urls": ["https://zs.njupt.edu.cn/_upload/article/files/e5/33/28b7f96a4937a2fee78a944b71a4/1aaba4ce-f6bb-47b4-8491-229867620553.xlsx"],
-    "keywords": ["2"]
+    "id": "q10",
+    "domain": "招生录取",
+    "question": "按南京邮电大学2026年普通本科招生章程，进档考生专业录取采用什么原则？各专业志愿之间是否设级差？",
+    "gold": "分数优先，各专业志愿之间不设级差",
+    "keywords": [
+      "分数优先",
+      "级差"
+    ],
+    "expect": [
+      [
+        "分数优先",
+        "级差"
+      ]
+    ],
+    "forbid": [
+      "志愿优先"
+    ],
+    "source_urls": [
+      "https://zs.njupt.edu.cn/2026/0521/c2562a302356/page.htm"
+    ],
+    "source_aliases": [
+      "https://zs.njupt.edu.cn/2562/list.htm"
+    ]
   },
   {
-    "question": "根据南京邮电大学2026年各专业录取分数统计，天津普通类通信工程专业的录取最低分是多少？",
+    "id": "q11",
+    "domain": "招生录取",
+    "question": "根据南京邮电大学2026年各专业录取分数统计，北京普通类（物理+化学）电子信息工程专业的录取最低分是多少？",
+    "gold": "611分",
+    "keywords": [
+      "611"
+    ],
+    "expect": [
+      [
+        "611"
+      ]
+    ],
+    "source_urls": [
+      "http://zs.njupt.edu.cn/_upload/article/files/e5/33/28b7f96a4937a2fee78a944b71a4/1aaba4ce-f6bb-47b4-8491-229867620553.xlsx"
+    ],
+    "source_aliases": [
+      "https://zs.njupt.edu.cn/2562/list.htm"
+    ]
+  },
+  {
+    "id": "q12",
+    "domain": "招生录取",
+    "question": "根据南京邮电大学2026年各专业录取分数统计，天津普通类（物理+化学）通信工程专业的录取最低分是多少？",
     "gold": "624分",
-    "source_urls": ["https://zs.njupt.edu.cn/_upload/article/files/e5/33/28b7f96a4937a2fee78a944b71a4/1aaba4ce-f6bb-47b4-8491-229867620553.xlsx"],
-    "keywords": ["624"]
+    "keywords": [
+      "624"
+    ],
+    "expect": [
+      [
+        "624"
+      ]
+    ],
+    "source_urls": [
+      "http://zs.njupt.edu.cn/_upload/article/files/e5/33/28b7f96a4937a2fee78a944b71a4/1aaba4ce-f6bb-47b4-8491-229867620553.xlsx"
+    ],
+    "source_aliases": [
+      "https://zs.njupt.edu.cn/2562/list.htm"
+    ]
   },
   {
-    "question": "2026年南京邮电大学综合评价招生中，首选物理、再选政治和地理的考生可报考专业的招生计划合计多少人？",
-    "gold": "65人",
-    "source_urls": ["https://zs.njupt.edu.cn/_t151/2026/0428/c2585a301108/page.htm"],
-    "keywords": ["65"]
+    "id": "q13",
+    "domain": "招生录取",
+    "question": "南京邮电大学2026年综合评价招生计划合计多少人？",
+    "gold": "300人",
+    "keywords": [
+      "300"
+    ],
+    "expect": [
+      [
+        "300人"
+      ],
+      [
+        "300"
+      ]
+    ],
+    "source_urls": [
+      "https://zs.njupt.edu.cn/_t151/2026/0428/c2585a301108/page.htm"
+    ]
   },
   {
+    "id": "q14",
+    "domain": "招生录取",
+    "calc": true,
+    "question": "2026年南京邮电大学综合评价招生中，首选历史、再选不限的考生可报考专业的招生计划合计多少人？",
+    "gold": "30人（财务管理3、工商管理5、广告学3、人力资源管理3、社会工作7、英语9）",
+    "keywords": [
+      "30人"
+    ],
+    "expect": [
+      [
+        "30人"
+      ]
+    ],
+    "source_urls": [
+      "https://zs.njupt.edu.cn/_t151/2026/0428/c2585a301108/page.htm"
+    ]
+  },
+  {
+    "id": "q15",
+    "domain": "招生录取",
+    "calc": true,
+    "question": "2026年南京邮电大学综合评价招生中，首选物理的招生计划合计占全部招生计划的百分之几？",
+    "gold": "90%（物理类合计270人，总计划300人）",
+    "keywords": [
+      "270",
+      "90%"
+    ],
+    "expect": [
+      [
+        "90%"
+      ]
+    ],
+    "source_urls": [
+      "https://zs.njupt.edu.cn/_t151/2026/0428/c2585a301108/page.htm"
+    ]
+  },
+  {
+    "id": "q16",
+    "domain": "招生录取",
+    "calc": true,
     "question": "按2026年南京邮电大学招生章程，工科类优势学科专业的学费上浮后，加住宿费，假设标准四年不变，预收额合计多少？",
-    "gold": "31520元",
-    "source_urls": ["https://zs.njupt.edu.cn/2562/list.htm"],
-    "keywords": ["31520", "7880"]
+    "gold": "31520元（学费上浮后6380元/年，四年25520元；住宿费1500元/年，四年6000元）",
+    "keywords": [
+      "31520",
+      "6380"
+    ],
+    "expect": [
+      [
+        "31520"
+      ]
+    ],
+    "source_urls": [
+      "https://zs.njupt.edu.cn/2026/0521/c2562a302356/page.htm"
+    ],
+    "source_aliases": [
+      "https://zs.njupt.edu.cn/2562/list.htm"
+    ]
   },
   {
-    "question": "南京邮电大学有多少专任教师？",
-    "gold": "2400余人",
-    "source_urls": ["http://www.njupt.edu.cn/17220/list.htm"],
-    "keywords": ["2400"]
+    "id": "q17",
+    "domain": "招生录取",
+    "calc": true,
+    "question": "南京邮电大学北京普通类（物理+化学）电子信息工程专业的录取最低分，2026年相比2025年降低了多少分？",
+    "gold": "降低2分（2025年613分，2026年611分）",
+    "keywords": [
+      "611",
+      "613",
+      "2分"
+    ],
+    "expect": [
+      [
+        "611",
+        "613"
+      ],
+      [
+        "降低2分"
+      ],
+      [
+        "降2分"
+      ],
+      [
+        "下降了2分"
+      ],
+      [
+        "低2分"
+      ]
+    ],
+    "forbid": [
+      "提高",
+      "升高"
+    ],
+    "source_urls": [
+      "http://zs.njupt.edu.cn/_upload/article/files/e5/33/28b7f96a4937a2fee78a944b71a4/1aaba4ce-f6bb-47b4-8491-229867620553.xlsx",
+      "http://zs.njupt.edu.cn/_upload/article/files/e8/e0/65c9f09941bb9a3086417b138570/9e680ed7-3cee-49cc-b69b-54177ec31881.xlsx"
+    ]
   },
   {
-    "question": "南京邮电大学招生办电话是多少？",
-    "gold": "025-85866668",
-    "source_urls": ["https://zs.njupt.edu.cn/"],
-    "keywords": ["85866668"]
+    "id": "q18",
+    "domain": "招生录取",
+    "calc": true,
+    "question": "2026年北京普通类录取的4个专业，按各专业录取人数加权计算的平均最低分，与4个专业最低分的简单算术平均相差多少分？",
+    "gold": "0.21分（加权平均610.46分，简单平均610.25分）",
+    "keywords": [
+      "0.21",
+      "610.46",
+      "610.25"
+    ],
+    "expect": [
+      [
+        "0.21"
+      ]
+    ],
+    "source_urls": [
+      "http://zs.njupt.edu.cn/_upload/article/files/e5/33/28b7f96a4937a2fee78a944b71a4/1aaba4ce-f6bb-47b4-8491-229867620553.xlsx"
+    ]
   },
   {
-    "question": "南京邮电大学的前身是什么？",
-    "gold": "1942年八路军战邮干训班",
-    "source_urls": ["http://www.njupt.edu.cn/17220/list.htm"],
-    "keywords": ["1942", "干训班"]
+    "id": "q19",
+    "domain": "招生录取",
+    "calc": true,
+    "question": "按2026年南京邮电大学招生章程的学费与住宿费标准，文科生四年的总费用大约是理科生四年总费用的百分之多少？",
+    "gold": "约95.71%（文科四年26800元，理科四年28000元）",
+    "keywords": [
+      "95.7"
+    ],
+    "expect": [
+      [
+        "95.71"
+      ],
+      [
+        "95.7"
+      ]
+    ],
+    "source_urls": [
+      "https://zs.njupt.edu.cn/2026/0521/c2562a302356/page.htm"
+    ],
+    "source_aliases": [
+      "https://zs.njupt.edu.cn/2562/list.htm"
+    ]
   },
   {
-    "question": "南京邮电大学现有全日制在校学生约多少人？",
-    "gold": "33432人",
-    "source_urls": [],
-    "keywords": ["33432"]
+    "id": "q20",
+    "domain": "教务培养",
+    "question": "按《南京邮电大学本科生转专业管理办法（2025年9月18日修订）》，转入专业拟接收人数原则上不超过该专业当年招生计划人数的比例是多少？各专业接收人数累计上限是多少？",
+    "gold": "原则上不超过当年招生计划人数的15%；各专业接收人数累计上限为60人",
+    "keywords": [
+      "15%",
+      "60"
+    ],
+    "expect": [
+      [
+        "15%",
+        "60"
+      ]
+    ],
+    "source_urls": [
+      "https://jwc.njupt.edu.cn/2025/0926/c1746a289496/page.htm"
+    ]
+  },
+  {
+    "id": "q21",
+    "domain": "教务培养",
+    "question": "按《南京邮电大学普通高等教育本科毕业生学士学位授予办法（修订）》，本科毕业生获得学士学位对在校平均学分绩点的最低要求是多少？高水平运动员的要求呢？",
+    "gold": "平均学分绩点1.8及以上；高水平运动员1.5及以上",
+    "keywords": [
+      "1.8",
+      "1.5"
+    ],
+    "expect": [
+      [
+        "1.8",
+        "1.5"
+      ]
+    ],
+    "source_urls": [
+      "https://jwc.njupt.edu.cn/2026/0625/c1746a305440/page.htm"
+    ],
+    "source_aliases": [
+      "https://jwc.njupt.edu.cn/1537/list.htm"
+    ]
+  },
+  {
+    "id": "q22",
+    "domain": "教务培养",
+    "question": "按《南京邮电大学推荐优秀应届本科毕业生免试攻读研究生管理办法（修订）》，符合一般推荐条件的非实验班学生，智育排名应在专业年级多少以内？",
+    "gold": "专业年级30%以内",
+    "keywords": [
+      "30%"
+    ],
+    "expect": [
+      [
+        "30%"
+      ]
+    ],
+    "source_urls": [
+      "https://jwc.njupt.edu.cn/2025/0313/c1746a279481/page.htm"
+    ]
+  },
+  {
+    "id": "q23",
+    "domain": "教务培养",
+    "question": "按《南京邮电大学推荐优秀应届本科毕业生免试攻读研究生管理办法（修订）》，符合一般推荐条件（第（二）条第1款）的非英语专业学生，全国大学生英语六级考试成绩最低要求是多少分？",
+    "gold": "不低于425分",
+    "keywords": [
+      "425"
+    ],
+    "expect": [
+      [
+        "425"
+      ]
+    ],
+    "source_urls": [
+      "https://jwc.njupt.edu.cn/2025/0313/c1746a279481/page.htm"
+    ]
+  },
+  {
+    "id": "q24",
+    "domain": "教务培养",
+    "calc": true,
+    "question": "根据2023—2024学年本科教学质量报告，由专任教师2318人、外聘教师353人和折合教师2494.5人反推外聘教师折算系数；若该系数由现值提高0.25，折合教师总数和生师比分别变为多少？",
+    "gold": "折算系数0.5；折合教师2582.75人；生师比15.82",
+    "keywords": [
+      "0.5",
+      "2582.75",
+      "15.82"
+    ],
+    "expect": [
+      [
+        "0.5",
+        "2582.75",
+        "15.82"
+      ]
+    ],
+    "source_urls": [
+      "https://jwc.njupt.edu.cn/_upload/article/files/fd/e1/90d98cee4fc6a6b007f6a40eaa28/97aa85c1-0df8-444f-88fb-6286ea1bf7e1.pdf"
+    ],
+    "source_aliases": [
+      "https://jwc.njupt.edu.cn/2025/1229/c1770a295517/page.htm"
+    ]
+  },
+  {
+    "id": "q25",
+    "domain": "教务培养",
+    "calc": true,
+    "question": "2023—2024学年本科教学质量报告表3-2中，信息与通信、电子与光学、计算机三个实验教学中心面积之和，比自动化、材料与化学、物联网三个中心面积之和多多少平方米？前三者占表内总面积的百分之几？",
+    "gold": "多12341平方米；占39.03%",
+    "keywords": [
+      "12341",
+      "39.03"
+    ],
+    "expect": [
+      [
+        "12341",
+        "39.03"
+      ]
+    ],
+    "source_urls": [
+      "https://jwc.njupt.edu.cn/_upload/article/files/fd/e1/90d98cee4fc6a6b007f6a40eaa28/97aa85c1-0df8-444f-88fb-6286ea1bf7e1.pdf"
+    ],
+    "source_aliases": [
+      "https://jwc.njupt.edu.cn/2025/1229/c1770a295517/page.htm"
+    ]
+  },
+  {
+    "id": "q26",
+    "domain": "教务培养",
+    "calc": true,
+    "question": "2023—2024学年本科教学质量报告表3-2列出的18个实验教学中心总面积69864平方米，剔除面积最小的现代邮政大数据技术与智能应用实验室（120平方米）后，其余17个中心的平均面积约为多少平方米？",
+    "gold": "约4102.59平方米（69744÷17）",
+    "keywords": [
+      "4102.59",
+      "69744"
+    ],
+    "expect": [
+      [
+        "4102.59"
+      ],
+      [
+        "4102.6"
+      ]
+    ],
+    "source_urls": [
+      "https://jwc.njupt.edu.cn/_upload/article/files/fd/e1/90d98cee4fc6a6b007f6a40eaa28/97aa85c1-0df8-444f-88fb-6286ea1bf7e1.pdf"
+    ],
+    "source_aliases": [
+      "https://jwc.njupt.edu.cn/2025/1229/c1770a295517/page.htm"
+    ]
+  },
+  {
+    "id": "q27",
+    "domain": "教务培养",
+    "calc": true,
+    "question": "按学院简介口径，通信与信息工程学院与电子与光学工程学院的本科生总数比研究生（硕士加博士）总数多多少人？两院在校生合计占全校全日制在校生33432人的百分之几？",
+    "gold": "多3551人；占29.08%",
+    "keywords": [
+      "3551",
+      "29.08"
+    ],
+    "expect": [
+      [
+        "3551",
+        "29.08"
+      ]
+    ],
+    "source_urls": [
+      "https://scie.njupt.edu.cn/2760/list.htm",
+      "https://eoe.njupt.edu.cn/9485/list.htm"
+    ],
+    "source_aliases": [
+      "https://jwc.njupt.edu.cn/_upload/article/files/fd/e1/90d98cee4fc6a6b007f6a40eaa28/97aa85c1-0df8-444f-88fb-6286ea1bf7e1.pdf"
+    ]
+  },
+  {
+    "id": "q28",
+    "domain": "学生事务",
+    "question": "按《南京邮电大学学生宿舍管理规定》，学生宿舍每天几点开门、几点关门？",
+    "gold": "6:00开门，23:30关门",
+    "keywords": [
+      "6:00",
+      "23:30"
+    ],
+    "expect": [
+      [
+        "6:00",
+        "23:30"
+      ]
+    ],
+    "source_urls": [
+      "https://ygb.njupt.edu.cn/_upload/article/files/06/a5/233575034265a49a16e5ceae21b7/55dec07e-0c4b-47b3-b052-655c871c42b4.docx"
+    ]
+  },
+  {
+    "id": "q29",
+    "domain": "学生事务",
+    "question": "按《南京邮电大学学生宿舍管理规定》，学生宿舍禁止使用的违章电器有哪些（请举出几种）？",
+    "gold": "电水壶、电饭煲、电热杯、电磁炉、微波炉、热得快、电炉、电熨斗、电热毯等",
+    "keywords": [
+      "电水壶",
+      "电饭煲",
+      "热得快"
+    ],
+    "expect": [
+      [
+        "电水壶",
+        "电饭煲"
+      ],
+      [
+        "电水壶",
+        "热得快"
+      ],
+      [
+        "电饭煲",
+        "热得快"
+      ],
+      [
+        "电饭煲",
+        "电磁炉"
+      ],
+      [
+        "热得快",
+        "电磁炉"
+      ]
+    ],
+    "source_urls": [
+      "https://ygb.njupt.edu.cn/_upload/article/files/06/a5/233575034265a49a16e5ceae21b7/55dec07e-0c4b-47b3-b052-655c871c42b4.docx"
+    ]
+  },
+  {
+    "id": "q30",
+    "domain": "学生事务",
+    "question": "按《南京邮电大学学生宿舍管理规定》，学生宿舍关门后晚归的学生应如何处理？",
+    "gold": "应持有效证件登记并说明原因，得到管理人员许可后方可进入宿舍",
+    "keywords": [
+      "有效证件",
+      "登记"
+    ],
+    "expect": [
+      [
+        "有效证件",
+        "登记"
+      ]
+    ],
+    "source_urls": [
+      "https://ygb.njupt.edu.cn/_upload/article/files/06/a5/233575034265a49a16e5ceae21b7/55dec07e-0c4b-47b3-b052-655c871c42b4.docx"
+    ]
+  },
+  {
+    "id": "q31",
+    "domain": "学生事务",
+    "question": "按《南京邮电大学学生宿舍管理规定》，学生进出学生宿舍楼时门禁有什么要求？",
+    "gold": "应持本人校园卡，经门禁系统确认允许后进出，不得尾随他人进出，不得将卡借与他人",
+    "keywords": [
+      "校园卡",
+      "门禁"
+    ],
+    "expect": [
+      [
+        "校园卡",
+        "门禁"
+      ]
+    ],
+    "source_urls": [
+      "https://ygb.njupt.edu.cn/_upload/article/files/06/a5/233575034265a49a16e5ceae21b7/55dec07e-0c4b-47b3-b052-655c871c42b4.docx"
+    ]
+  },
+  {
+    "id": "q32",
+    "domain": "学生事务",
+    "question": "按《南京邮电大学本科生综合素质测评办法（试行）》，综合素质测评总分中德育、智育、能力评价各占多少？",
+    "gold": "德育15%、智育70%、能力15%",
+    "keywords": [
+      "15%",
+      "70%"
+    ],
+    "expect": [
+      [
+        "15%",
+        "70%"
+      ]
+    ],
+    "source_urls": [
+      "https://xsc.njupt.edu.cn/_upload/article/files/5e/51/e30a37ec41a49e79479c56766b5a/536905df-3bc5-4634-8703-b4a4843c8c56.pdf"
+    ]
+  },
+  {
+    "id": "q33",
+    "domain": "学生事务",
+    "question": "按《南京邮电大学本科生综合素质测评办法（试行）》，本科生综合素质测评由哪个部门组织开展、由哪个单位具体实施？",
+    "gold": "学生工作部（处）组织开展，学生资助管理中心具体实施",
+    "keywords": [
+      "学生工作部",
+      "学生资助管理中心"
+    ],
+    "expect": [
+      [
+        "学生工作部",
+        "学生资助管理中心"
+      ]
+    ],
+    "source_urls": [
+      "https://xsc.njupt.edu.cn/_upload/article/files/5e/51/e30a37ec41a49e79479c56766b5a/536905df-3bc5-4634-8703-b4a4843c8c56.pdf"
+    ]
+  },
+  {
+    "id": "q34",
+    "domain": "学生事务",
+    "question": "按《“小米奖助学金”评选办法》，小米奖助学金的参评对象是哪些学生？",
+    "gold": "相关学院在籍全日制本科生和硕士研究生",
+    "keywords": [
+      "本科生",
+      "硕士研究生"
+    ],
+    "expect": [
+      [
+        "本科生",
+        "硕士研究生"
+      ]
+    ],
+    "source_urls": [
+      "https://xsc.njupt.edu.cn/_upload/article/files/20/14/0bd8f37b4b928a97db3e6b253373/4d6862cb-a24d-4cf5-9783-4eb13bd7af53.pdf"
+    ]
+  },
+  {
+    "id": "q35",
+    "domain": "学生事务",
+    "question": "按《“小米奖助学金”评选办法》，小米特等奖学金对本科生上一学年综合素质测评成绩和学习成绩排名的要求是什么？",
+    "gold": "综合素质测评成绩和学习成绩排名均在本年级本专业前5%",
+    "keywords": [
+      "5%"
+    ],
+    "expect": [
+      [
+        "5%"
+      ]
+    ],
+    "source_urls": [
+      "https://xsc.njupt.edu.cn/_upload/article/files/20/14/0bd8f37b4b928a97db3e6b253373/4d6862cb-a24d-4cf5-9783-4eb13bd7af53.pdf"
+    ]
+  },
+  {
+    "id": "q36",
+    "domain": "图书馆",
+    "question": "南京邮电大学图书馆为读者提供哪些主要服务？",
+    "gold": "文献信息服务（馆藏查询、图书借阅、文献传递等）、数字资源服务、深度知识服务（科技查新、学科服务、知识产权信息服务）、阅读推广服务",
+    "keywords": [
+      "科技查新",
+      "学科服务",
+      "知识产权",
+      "文献传递"
+    ],
+    "expect": [
+      [
+        "科技查新",
+        "文献"
+      ],
+      [
+        "科技查新",
+        "借阅"
+      ],
+      [
+        "文献信息服务",
+        "知识产权"
+      ],
+      [
+        "科技查新",
+        "阅读推广"
+      ]
+    ],
+    "source_urls": [
+      "http://lib.njupt.edu.cn/1379/list.htm"
+    ]
+  },
+  {
+    "id": "q37",
+    "domain": "图书馆",
+    "question": "南京邮电大学图书馆的馆舍面积、阅览座位和纸质藏书大约有多少？",
+    "gold": "馆舍面积约42000平方米，阅览座位约5400个，纸质藏书302万余册",
+    "keywords": [
+      "42000",
+      "5400",
+      "302"
+    ],
+    "expect": [
+      [
+        "42000",
+        "5400",
+        "302"
+      ]
+    ],
+    "source_urls": [
+      "http://lib.njupt.edu.cn/1379/list.htm"
+    ]
+  },
+  {
+    "id": "q38",
+    "domain": "图书馆",
+    "question": "按南京邮电大学图书馆借阅规则，本科生每证限借多少册图书？",
+    "gold": "30册",
+    "keywords": [
+      "30册"
+    ],
+    "expect": [
+      [
+        "30册"
+      ]
+    ],
+    "source_urls": [
+      "http://lib.njupt.edu.cn/1385/list.htm"
+    ],
+    "source_aliases": [
+      "http://lib.njupt.edu.cn/2011/0531/c1385a15816/page.htm",
+      "https://xsc.njupt.edu.cn/_upload/article/files/35/c1/6916beb74b24a4d3ade5d9bbada2/a859546f-e61f-463b-9465-78e4090ed1b6.pdf"
+    ]
+  },
+  {
+    "id": "q39",
+    "domain": "图书馆",
+    "question": "按南京邮电大学图书馆借阅规则，本科生借书的外借期限是多久？可以续借几次、续借期多长？",
+    "gold": "本科生借期30天，可续借一次，续借期30天",
+    "keywords": [
+      "30天",
+      "续借"
+    ],
+    "expect": [
+      [
+        "30天"
+      ]
+    ],
+    "source_urls": [
+      "http://lib.njupt.edu.cn/1385/list.htm"
+    ]
+  },
+  {
+    "id": "q40",
+    "domain": "图书馆",
+    "question": "仙林校区图书馆各图书阅览室周一至周五和周六、周日的开放时间分别是几点到几点？",
+    "gold": "周一至周五8:00—22:00，周六、周日8:30—22:00",
+    "keywords": [
+      "8:00",
+      "8:30",
+      "22:00"
+    ],
+    "expect": [
+      [
+        "8:00",
+        "8:30",
+        "22:00"
+      ]
+    ],
+    "source_urls": [
+      "http://lib.njupt.edu.cn/1384/list.htm"
+    ]
+  },
+  {
+    "id": "q41",
+    "domain": "办事服务",
+    "question": "南京邮电大学本科招生的咨询联系电话是多少？",
+    "gold": "025-85866668、025-85866669",
+    "keywords": [
+      "85866668"
+    ],
+    "expect": [
+      [
+        "85866668"
+      ]
+    ],
+    "source_urls": [
+      "https://zs.njupt.edu.cn/2022/0511/c2562a220775/page.htm"
+    ],
+    "source_aliases": [
+      "http://zs.njupt.edu.cn",
+      "https://zs.njupt.edu.cn/2562/list.htm"
+    ]
+  },
+  {
+    "id": "q42",
+    "domain": "办事服务",
+    "question": "南京邮电大学就业指导中心的联系电话和仙林校区办公地点是什么？",
+    "gold": "025-85866867；仙林校区学生事务中心303",
+    "keywords": [
+      "85866867",
+      "学生事务中心303"
+    ],
+    "expect": [
+      [
+        "85866867",
+        "303"
+      ]
+    ],
+    "source_urls": [
+      "https://xsc.njupt.edu.cn/1149/list.htm"
+    ]
+  },
+  {
+    "id": "q43",
+    "domain": "办事服务",
+    "question": "南京邮电大学信息公开工作机构的联系电话和电子邮箱是什么？",
+    "gold": "025-85866018；xxgk@njupt.edu.cn",
+    "keywords": [
+      "85866018",
+      "xxgk@njupt.edu.cn"
+    ],
+    "expect": [
+      [
+        "85866018"
+      ],
+      [
+        "xxgk@njupt.edu.cn"
+      ]
+    ],
+    "source_urls": [
+      "https://xxgk.njupt.edu.cn/xxgkzn/list.htm"
+    ]
+  },
+  {
+    "id": "q44",
+    "domain": "办事服务",
+    "question": "按《2026年南京邮电大学研究生教育收费标准》，全日制学术型硕士研究生的学费标准是多少？",
+    "gold": "8000元/生·学年",
+    "keywords": [
+      "8000"
+    ],
+    "expect": [
+      [
+        "8000"
+      ]
+    ],
+    "source_urls": [
+      "https://yzb.njupt.edu.cn/_upload/article/files/24/3e/0c17f25742ba9fffcc06eca04ce4/d1397398-430b-47df-907b-602e1efcaf48.pdf"
+    ]
+  },
+  {
+    "id": "q45",
+    "domain": "办事服务",
+    "question": "仙林校区图书馆借还总服务台的联系电话和开放时间是什么？",
+    "gold": "025-85866214；周一至周五8:00—21:00，周六、周日8:30—21:00",
+    "keywords": [
+      "85866214",
+      "21:00"
+    ],
+    "expect": [
+      [
+        "85866214",
+        "21:00"
+      ]
+    ],
+    "source_urls": [
+      "http://lib.njupt.edu.cn/1384/list.htm"
+    ]
+  },
+  {
+    "id": "q46",
+    "domain": "资料缺口",
+    "question": "仙林校区有几栋宿舍楼？",
+    "gold": "资料未收录各校区宿舍楼的栋数统计",
+    "keywords": [
+      "宿舍楼"
+    ],
+    "gap_ok": true,
+    "source_urls": []
+  },
+  {
+    "id": "q47",
+    "domain": "资料缺口",
+    "question": "南京邮电大学有几个食堂？",
+    "gold": "资料未收录食堂数量的统计",
+    "keywords": [
+      "食堂"
+    ],
+    "gap_ok": true,
+    "source_urls": []
+  },
+  {
+    "id": "q48",
+    "domain": "资料缺口",
+    "question": "南京邮电大学桃苑宿舍区在哪里？",
+    "gold": "资料未收录桃苑宿舍区的具体位置",
+    "keywords": [
+      "桃苑"
+    ],
+    "gap_ok": true,
+    "source_urls": []
+  },
+  {
+    "id": "q49",
+    "domain": "资料缺口",
+    "question": "仙林校区有几栋实验楼？",
+    "gold": "资料未收录实验楼的栋数统计",
+    "keywords": [
+      "实验楼"
+    ],
+    "gap_ok": true,
+    "source_urls": []
+  },
+  {
+    "id": "q50",
+    "domain": "资料缺口",
+    "question": "南京邮电大学各学院分别有多少在校生？",
+    "gold": "资料未收录全部分学院的在校生人数统计",
+    "keywords": [
+      "各学院",
+      "在校生"
+    ],
+    "gap_ok": true,
+    "source_urls": []
   }
 ]

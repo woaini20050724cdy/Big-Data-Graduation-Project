@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""RAG 流水线服务：``src/rag.py::_answer_single`` 的异步事件流版本。
+"""RAG 流水线服务（唯一业务实现）。
 
-与旧实现的差异只在“协议层”，业务判断（意图路由 → 检索 → 置信度 → 生成 →
-忠实度软校验 → 来源）完全沿用，因此检索/回答质量不回归。
+意图路由 → 检索 → 置信度门控 → 上下文组装 → 生成 → 忠实度软校验 → 来源收口
+全部在本模块；``src/rag.py::RAGPipeline`` 只是委托本服务的同步兼容门面，
+因此 Web / CLI / 评估共用同一条 pipeline（P2-4）。
 
 对外只暴露一个异步生成器，逐个产出 SSE 事件：
 ``stage`` / ``delta`` / ``sources`` / ``done`` / ``error``。
@@ -29,9 +30,10 @@ from src.rag import (CAPABILITY_ANSWER, GUIDANCE_PROMPT, build_context, build_me
                      build_refusal,
                      core_terms, expand_query, extract_sentences, faithfulness_verdict,
                      history_entities, is_capability_query, is_compound_question,
-                     is_refusal_text, numeric_extract, prompt_for, query_variants,
-                     relevance_gate, rewrite_query, school_fact, split_sub_questions)
-from src.rag import _GATE_STOP, _GENERIC_TERMS, _topic_phrase
+                     is_insufficient_text, is_refusal_text, numeric_extract, prompt_for,
+                     query_variants, relevance_gate, rewrite_query, school_fact,
+                     split_sub_questions)
+from src.rag import _GATE_STOP, _GENERIC_TERMS, _norm_url, _topic_phrase
 from src.retriever import tokenize
 
 log = get_logger(__name__)
@@ -52,6 +54,71 @@ _REFUSAL_START_RE = re.compile(
     r"^\s*(暂无法回答|暂时无法回答|无法回答|很抱歉|抱歉|对不起|"
     r"资料中?未(收录|找到|提及|覆盖)|资料里?未|经查.{0,8}未)")
 
+# 检索层可观测快照：ranked 候选（送入上下文选择前的排序结果）与最终送入生成的上下文块。
+# 仅评估调用（answer/with_contexts=True）时随事件流回传，普通聊天 SSE 不携带正文，避免额外开销。
+def _ranked_items(results, limit: int = 30) -> list[dict]:
+    out = []
+    for i, (doc, score) in enumerate((results or [])[:limit], start=1):
+        try:
+            sc = round(float(score), 4)
+        except (TypeError, ValueError):
+            sc = 0.0
+        out.append({"rank": i, "doc_id": doc.get("id"),
+                    "title": doc.get("title") or "",
+                    "url": doc.get("url") or "",
+                    "chunk_index": doc.get("chunk_index"), "score": sc})
+    return out
+
+
+def _context_items(results, sources=None) -> list[dict]:
+    """上下文块快照：带 cite_id（与 build_context 来源表编号一致）供引用一致性校验。"""
+    id_by_url = {}
+    for i, s in enumerate(sources or []):
+        try:
+            sid = int(s.get("id", i + 1))
+        except (TypeError, ValueError):
+            sid = i + 1
+        u = s.get("url") or ""
+        if u:
+            id_by_url[u] = sid
+    out = []
+    for doc, score in (results or []):
+        try:
+            sc = round(float(score), 4)
+        except (TypeError, ValueError):
+            sc = 0.0
+        out.append({"doc_id": doc.get("id"), "title": doc.get("title") or "",
+                    "url": doc.get("url") or "",
+                    "chunk_index": doc.get("chunk_index"), "score": sc,
+                    "cite_id": id_by_url.get(doc.get("url") or ""),
+                    "text": doc.get("text") or ""})
+    return out
+
+
+def _merge_ranked(items: list[dict]) -> list[dict]:
+    """多子问检索快照合并：同 URL+块只保留最好排名，再按名次重排。"""
+    best: dict = {}
+    for it in items:
+        key = (it.get("url") or "", it.get("chunk_index"))
+        rk = int(it.get("rank") or 99)
+        if key not in best or rk < int(best[key].get("rank") or 99):
+            best[key] = dict(it)
+    merged = sorted(best.values(), key=lambda x: int(x.get("rank") or 99))
+    for i, it in enumerate(merged, start=1):
+        it["rank"] = i
+    return merged[:30]
+
+
+def _merge_contexts(items: list[dict]) -> list[dict]:
+    seen, out = set(), []
+    for c in items:
+        key = (c.get("url") or "", c.get("chunk_index"), (c.get("text") or "")[:40])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(c)
+    return out
+
 
 class RAGService:
     def __init__(self, retrieval: RetrievalService, backend: LLMService,
@@ -64,7 +131,8 @@ class RAGService:
     # ------------------------------------------------------------ 对外入口
     async def stream_events(self, question: str, *, history: list[dict] | None = None,
                             top_k: int | None = None,
-                            allow_split: bool = True) -> AsyncIterator[dict]:
+                            allow_split: bool = True,
+                            with_contexts: bool = False) -> AsyncIterator[dict]:
         settings = self.settings
         q = (question or "").strip()
         # 口语/异称扩展：只用于意图判定、结构化匹配、检索与门控（展示仍是原问题）
@@ -113,30 +181,70 @@ class RAGService:
         if len(subs) >= 2:
             intent = "multi"
             answer_path = "multi"
-            parts, merged_sources, insuf = [], [], False
+            parts, insuf = [], False
+            seen_url: dict = {}
+            uniq: list[dict] = []
+            all_ret: list[dict] = []
+            all_ctx: list[dict] = []
+            all_k = 0
+            any_ctx = False
             topic = subs[0] if len(subs[0]) <= 24 else _topic_phrase(subs[0])
             hist_acc = list(history or [])
             for i, sub in enumerate(subs, 1):
                 qsub = sub if i == 1 else f"{topic} {sub}".strip()
                 r = await self.answer(qsub, history=(hist_acc or None), top_k=top_k,
                                       allow_split=False)
-                parts.append(f"{i}. {sub}\n{r.get('answer', '')}")
-                merged_sources.extend(r.get("sources") or [])
+                # 子答引用编号 → 合并后全局来源编号（避免多子问合并后 [n] 指向错误来源）
+                local_map: dict[int, int] = {}
+                for s in (r.get("sources") or []):
+                    key = (s.get("url") or "") or (s.get("title") or "")
+                    if key in seen_url:
+                        gid = seen_url[key]
+                    else:
+                        gid = len(uniq) + 1
+                        seen_url[key] = gid
+                        ns = dict(s)
+                        ns["id"] = gid
+                        uniq.append(ns)
+                    try:
+                        lid = int(s.get("id", 0))
+                    except (TypeError, ValueError):
+                        lid = 0
+                    if lid:
+                        local_map[lid] = gid
+                sub_ans = r.get("answer") or ""
+                if local_map:
+                    sub_ans = re.sub(
+                        r"\[(\d{1,2})\]", 
+                        lambda m: f"[{local_map.get(int(m.group(1)), m.group(1))}]",
+                        sub_ans)
+                parts.append(f"{i}. {sub}\n{sub_ans}")
+                if with_contexts:
+                    if r.get("retrieval"):
+                        all_ret.extend(r.get("retrieval") or [])
+                        all_k = max(all_k, int(r.get("retrieval_k") or 0))
+                    if r.get("contexts") is not None:
+                        any_ctx = True
+                        for c in (r.get("contexts") or []):
+                            cc = dict(c)
+                            try:
+                                cid = int(cc.get("cite_id") or 0)
+                            except (TypeError, ValueError):
+                                cid = 0
+                            if cid and cid in local_map:
+                                cc["cite_id"] = local_map[cid]
+                            all_ctx.append(cc)
                 if r.get("insufficient"):
                     insuf = True
                 hist_acc = hist_acc + [{"q": qsub, "a": (r.get("answer") or "")[:260]}]
-            # 来源按 URL 去重后重新编号
-            seen, uniq = set(), []
-            for s in merged_sources:
-                key = (s.get("url") or "") or (s.get("title") or "")
-                if key in seen:
-                    continue
-                seen.add(key)
-                s = dict(s)
-                s["id"] = len(uniq) + 1
-                uniq.append(s)
             text = "\n\n".join(parts)
             last_sources = uniq
+            if with_contexts:
+                if all_ret:
+                    yield {"event": "retrieval", "items": _merge_ranked(all_ret),
+                           "k": all_k or len(all_ret)}
+                if any_ctx:
+                    yield {"event": "contexts", "items": _merge_contexts(all_ctx)}
             yield {"event": "delta", "text": text}
             yield {"event": "sources", "sources": uniq}
             yield done(insufficient=insuf)
@@ -251,7 +359,7 @@ class RAGService:
                 break
         # 统计/人数页补充：这类页面正文只有表格数字与名单，向量与 BM25 都排不进前列；
         # 问“多少人/人数/统计”时按标题定位（标题含 统计/人数 + 年份或主题词）再补进候选。
-        if re.search(r"多少|几[个名人]|人数|总数|规模|统计", q_ctx or ""):
+        if re.search(r"多少|几[个名人栋幢座间所台辆门层类种套项条位]|人数|数量|总数|规模|统计", q_ctx or ""):
             extra_stat = self._stat_pages(q_ctx)
             if extra_stat:
                 top = max([sc for _d, sc in results], default=0.0)
@@ -269,6 +377,17 @@ class RAGService:
                              for k, (d, _s) in enumerate(extra_stat)
                              if d.get("id") not in present]
                 results = extra_new + boosted
+
+        # 职责/服务类问题：补同站「工作职责/简介」页（机构主页常是 SPA 壳，职责正文在职责页）
+        if re.search(r"负责|职责|职能|哪些方面|提供哪些|哪些服务|服务项目", q_ctx or ""):
+            extra_duty = self._duty_pages(q_ctx, results)
+            if extra_duty:
+                top = max([sc for _d, sc in results], default=0.0)
+                present = {d.get("id") for d, _ in results}
+                fresh = [(d, top + 0.01 - 0.001 * k) for k, (d, _s) in enumerate(extra_duty)
+                         if d.get("id") not in present]
+                if fresh:
+                    results = fresh + results
 
         # 口径/年份对齐 + R5 去噪（公示名单/目录页降权，政策题加权制度正文）
         results = self._rerank(results, q_ctx, intent)
@@ -303,6 +422,9 @@ class RAGService:
                          missing, gate2["coverage"], gate2["ok"])
                 if gate2["ok"]:
                     results, gate = merged, gate2
+        # 检索层快照：送入上下文选择前的最终排序候选（评估用于 Recall@k / Hit@k / MRR / MAP）
+        if with_contexts:
+            yield {"event": "retrieval", "items": _ranked_items(results), "k": gate_k}
         # 答案优先（对齐主流 AI 助手）：门控未通过不再直接返回拒答模板，
         # 而是用弱相关候选走“低置信尽力回答”（guidance），给出一般性答复与可操作建议。
         low_conf = (not results) or (not gate["ok"])
@@ -382,21 +504,29 @@ class RAGService:
                 return
 
         # 门控用宽候选池，组装上下文时收敛回 top_k（跨文档取，避免同一页刷屏）
-        # R1：政策题放宽同标题块数并回捞邻域（小检索→大上下文）；普通题保持 3 块
+        # R1：政策题放宽同标题块数并回捞邻域；按字符预算从低分块裁剪，先保住高分证据块
         if low_conf:
             # 低置信：最多取 3 块弱相关线索作为参考（可能为空），交给 guidance 提示词尽力作答
             picked = self._select_context(results or [], resolved_ctx,
                                           min(3, len(results or []))) if results else []
+            picked = self._filter_picked(resolved_ctx, picked)
+            picked = self._cap_context(picked, 1200, min_chunks=1)
             results = picked
             if picked:
                 ctx, sources = build_context(picked)
             else:
                 ctx, sources = "（本次未检索到直接相关的资料页面）", []
             last_sources = sources
+            if with_contexts:
+                yield {"event": "contexts", "items": _context_items(picked, sources)}
         else:
             if intent == "policy":
                 # 同标题最多 3 块，保证至少 2 个不同文档进入上下文（review P1-1）
                 picked = self._select_context(results, resolved_ctx, max(6, top_k or settings.retrieve_top_k),
+                                              max_per_title=3)
+            elif re.search(r"负责|职责|职能|哪些方面|提供哪些|哪些服务|服务项目", resolved_ctx or ""):
+                # 职责/服务清单型问题：同一「工作职责/本馆简介」页可进 3 块，避免分页内容被截断
+                picked = self._select_context(results, resolved_ctx, top_k or settings.retrieve_top_k,
                                               max_per_title=3)
             else:
                 picked = self._select_context(results, resolved_ctx, top_k or settings.retrieve_top_k)
@@ -404,12 +534,15 @@ class RAGService:
                 radius = 2 if intent == "policy" else 1
                 limit = 8 if intent == "policy" else 5
                 picked = await asyncio.to_thread(self._expand_neighbors, picked, radius, limit,
-                                                 max_chars=2400 if intent == "policy" else 3200)
+                                                 max_chars=2400 if intent == "policy" else 3000)
             except Exception:  # noqa: BLE001
                 log.debug("邻域回捞失败，使用原上下文", exc_info=True)
+            picked = self._cap_context(picked, 3000 if intent == "policy" else 2200)
             results = picked
             ctx, sources = build_context(results)
             last_sources = sources
+            if with_contexts:
+                yield {"event": "contexts", "items": _context_items(picked, sources)}
 
         # 4) 数值题：优先确定性抽取，不让模型猜数字
         if not low_conf and intent == "numeric":
@@ -446,7 +579,8 @@ class RAGService:
             answer_path = "guidance"
             budget = self._max_tokens("guidance", q)
         else:
-            system = prompt_for(intent) + _SAFETY_NOTE
+            # 云端模型无需 0.6B 本地模型所用的格式示例，省去 fewshot 开销
+            system = prompt_for(intent, include_fewshot=False) + _SAFETY_NOTE
             budget = self._max_tokens(intent, q)
         messages = build_messages(system, history, ctx, q)
         streamed: list[str] = []          # 模型原始输出（用于清洗/校验）
@@ -515,8 +649,13 @@ class RAGService:
 
         # 7) 忠实度软校验（以“已下发文本”为基线补齐差额，避免重复或漏发）
         final = clean_answer("".join(streamed))
-        final2, ok = await asyncio.to_thread(self._soft_finalize, final, ctx, q, results,
-                                             "guidance" if low_conf else intent)
+        final2, ok, src_override = await asyncio.to_thread(
+            self._soft_finalize, final, ctx, q, results,
+            "guidance" if low_conf else intent)
+        # 收口换答（原文片段/拒答模板）时同步来源表，避免挂着无关来源（P1）
+        if src_override is not None:
+            sources = src_override
+            last_sources = sources
         emitted_text = "".join(emitted)
         tail = ""
         if final2 != emitted_text:
@@ -528,30 +667,39 @@ class RAGService:
             yield {"event": "delta", "text": tail}
         final = final2 if final2 else emitted_text
 
-        if cache_key and final and not timed_out and not is_refusal_text(final):
+        if cache_key and final and not timed_out and not is_insufficient_text(final):
             self.cache.put(cache_key, {"answer": final, "sources": sources,
                                        "insufficient": False,
                                        "faithful": ok})
         yield {"event": "sources", "sources": sources}
-        yield done(insufficient=(low_conf or is_refusal_text(final)), faithful=ok)
+        yield done(insufficient=(low_conf or is_insufficient_text(final)), faithful=ok)
 
     async def answer(self, question: str, *, history: list[dict] | None = None,
                      top_k: int | None = None, allow_split: bool = True) -> dict:
         """非流式：消费事件流并聚合（供脚本/评估复用）。"""
         text: list[str] = []
         sources: list[dict] = []
+        retrieval = None
+        retrieval_k = None
+        contexts = None
         meta: dict = {}
         async for ev in self.stream_events(question, history=history, top_k=top_k,
-                                           allow_split=allow_split):
+                                           allow_split=allow_split, with_contexts=True):
             if ev["event"] == "delta":
                 text.append(ev["text"])
             elif ev["event"] == "sources":
                 sources = ev.get("sources") or []
+            elif ev["event"] == "retrieval":
+                retrieval = ev.get("items") or []
+                retrieval_k = ev.get("k")
+            elif ev["event"] == "contexts":
+                contexts = ev.get("items") or []
             elif ev["event"] == "done":
                 meta = ev
             elif ev["event"] == "error":
                 return {"answer": "".join(text), "sources": sources,
-                        "insufficient": True, "error": ev}
+                        "insufficient": True, "error": ev,
+                        "retrieval": retrieval, "contexts": contexts}
         answer = "".join(text)
         return {"answer": answer, "sources": sources,
                 "insufficient": meta.get("insufficient", False),
@@ -563,7 +711,10 @@ class RAGService:
                 "source_levels": meta.get("source_levels", []),
                 "gate_passed": meta.get("gate_passed"),
                 "backend": meta.get("backend", ""),
-                "latency": meta.get("latency", {})}
+                "latency": meta.get("latency", {}),
+                "retrieval": retrieval,
+                "retrieval_k": retrieval_k,
+                "contexts": contexts}
 
     # ------------------------------------------------------------ 内部工具
     def _max_tokens(self, intent: str, question: str) -> int:
@@ -623,6 +774,10 @@ class RAGService:
                     bonus += 0.15
                 elif re.search(r"(办法|规定|细则|章程|手册|制度)", title):
                     bonus += 0.08
+            # 服务/职责类问题：机构「简介/概况/工作职责」页优先于同主题新闻稿（P2）
+            if re.search(r"提供哪些|哪些服务|服务项目|负责哪些|哪些方面|主要职责|工作职责|职责|做什么|干什么", query):
+                if re.search(r"(简介|概况|服务指南|服务项目|工作职责|主要职责)", title):
+                    bonus += 0.5
             return -(score + bonus)
 
         return sorted(results, key=key)
@@ -686,7 +841,54 @@ class RAGService:
                 break
         return out
 
-    def _expand_neighbors(self, picked, radius: int = 1, limit: int = 5, max_chars: int = 3200):
+    def _duty_pages(self, query: str, results, limit: int = 4):
+        """问“XX负责哪些/职责/提供哪些服务”时，补同站「工作职责/简介」页（P2）。
+
+        不少部门主页是 SPA 空壳（正文只有版权行），真正的职责清单在同站
+        “工作职责/本馆简介”页；这里先由高排名候选识别机构 host，再补该 host 下
+        标题含 职责/简介/概况 的实质块（跳过版权壳）。
+        """
+        if not re.search(r"负责|职责|职能|哪些方面|提供哪些|哪些服务|服务项目", query or ""):
+            return []
+        org_terms = [t for t in tokenize(query)
+                     if len(t) >= 2 and re.search(r"(部|处|院|馆|中心|办公室|委|科)$", t)]
+        if not org_terms:
+            return []
+        hosts: list[str] = []
+        for doc, _s in (results or [])[:8]:
+            title = doc.get("title") or ""
+            text = (doc.get("text") or "")[:300]
+            host = (urlparse(doc.get("url") or "").hostname or "").lower()
+            if not host or host in hosts:
+                continue
+            if any(t in title or t in text for t in org_terms):
+                hosts.append(host)
+            if len(hosts) >= 2:
+                break
+        if not hosts:
+            return []
+        try:
+            cands = self.retrieval.scan_titles_any(["工作职责", "职责", "简介", "概况"], limit=20000)
+        except IndexNotReady:
+            return []
+        picked = []
+        for order, (doc, _s) in enumerate(cands):
+            url = doc.get("url") or ""
+            host = (urlparse(url).hostname or "").lower()
+            if host not in hosts:
+                continue
+            title = (doc.get("title") or "").strip()
+            text = doc.get("text") or ""
+            if len(text) < 150:
+                continue  # 版权壳/占位块
+            if re.match(r"^\s*(©|版权所有|联系电话)", text):
+                continue
+            total = bool(re.search(r"^(工作职责|主要职责|职责|本馆简介|部门简介|简介|概况)$", title))
+            picked.append((0 if total else 1, int(doc.get("chunk_index") or 0), order, doc))
+        picked.sort(key=lambda x: (x[0], x[1], x[2]))
+        return [(doc, 0.95) for *_k, doc in picked[:limit]]
+
+    def _expand_neighbors(self, picked, radius: int = 1, limit: int = 5, max_chars: int = 3000):
         """R1 小检索→大上下文：命中制度/政策文档时回捞同文档相邻块，条款不被切断。"""
         if not picked:
             return picked
@@ -714,6 +916,20 @@ class RAGService:
                 ids.add(nd.get("id"))
                 used += len(t)
         return out[:limit]
+
+    @staticmethod
+    def _cap_context(picked, max_chars: int, min_chunks: int = 2):
+        """按字符预算裁剪上下文：始终保留第 1 块，从最低分块开始移除，至少留 min_chunks 块。"""
+        if not picked:
+            return picked
+        total = sum(len(d.get("text") or "") for d, _ in picked)
+        floor = min(min_chunks, len(picked))
+        kept = list(picked)
+        while len(kept) > floor and total > max_chars:
+            worst = min(range(1, len(kept)), key=lambda i: (kept[i][1], -i))
+            total -= len(kept[worst][0].get("text") or "")
+            kept.pop(worst)
+        return kept
 
     @staticmethod
     def _pick_doc(results, query: str) -> dict | None:
@@ -825,27 +1041,70 @@ class RAGService:
         return "现任%s：%s%s" % (role, name, ("（最新出处：%s）" % date) if date else "")
 
     @staticmethod
-    def _select_context(results, query: str, k: int, max_per_title: int = 2):
-        """组装上下文：优先命中核心词的块，默认同一标题最多 2 块，保证跨文档多样性。
+    def _filter_picked(query: str, picked):
+        """低置信（guidance）时只保留与问题主题有关的候选块，避免无关来源挂在答案下（P1）。"""
+        if not picked:
+            return []
+        terms = [t for t in core_terms(query)
+                 if t not in _GATE_STOP and len(t) >= 2
+                 and not re.fullmatch(r"(?:几|多少).+", t)
+                 and not re.fullmatch(r"[栋幢座间个名人位所台辆门层类种套项条册部元亩]+", t)]
+        if not terms:
+            return picked
+        need = 2 if len(terms) >= 2 else 1
+        out = []
+        for doc, score in picked:
+            title = doc.get("title") or ""
+            text = doc.get("text") or ""
+            if any(t in title for t in terms):
+                out.append((doc, score))
+                continue
+            if sum(1 for t in terms if t in text) >= need:
+                out.append((doc, score))
+        return out
 
-        政策题放宽同标题块数（条款连续性强，同一制度需多块才能拼出完整条件）。
+    @staticmethod
+    def _select_context(results, query: str, k: int, max_per_title: int = 2):
+        """组装上下文：按“主题词命中权重 + 排序分”优先，默认同一标题最多 2 块。
+
+        - 长词/罕见主题词权重更高（如“就业指导”比“校区/地点”更能区分相关块），
+          避免泛词命中的高排名块把真正含答案的块挤出 top_k 上下文；
+        - 政策题放宽同标题块数（条款连续性强，同一制度需多块才能拼出完整条件）。
         """
         terms = core_terms(query)
-        picked, per_title, ids = [], {}, set()
-        for doc, score in results:
-            if len(picked) >= k:
-                break
+        weights = {t: (len(t) + (2 if len(t) >= 4 else 0)) for t in terms}
+
+        def _weight(doc):
             text = doc.get("text") or ""
             title = doc.get("title") or ""
+            return sum(weights[t] for t in terms if t in text or t in title)
+
+        ranked = []
+        for idx, (doc, score) in enumerate(results):
+            try:
+                sc = float(score)
+            except (TypeError, ValueError):
+                sc = 0.0
+            w = _weight(doc)
+            # 命中权重转为小幅排序加成：既影响入选，也让字符预算裁剪优先保住相关块；
+            # 权重封顶避免泛词堆叠（多个通用词）盖过排名靠前、含罕见主题词的块
+            adj = sc + 0.01 * min(w, 24)
+            ranked.append((adj, w, -idx, doc))
+        ranked.sort(key=lambda x: (-x[0], -x[1], x[2]))
+        picked, per_title, ids = [], {}, set()
+        for sc, w, _neg, doc in ranked:
+            if len(picked) >= k:
+                break
             # 标题也算命中：统计/名单页正文只有表格数字，主题词只出现在标题里
-            if terms and not any(t in text or t in title for t in terms):
+            if terms and w <= 0:
                 continue
+            title = doc.get("title") or ""
             if per_title.get(title, 0) >= max_per_title:
                 continue
             per_title[title] = per_title.get(title, 0) + 1
-            picked.append((doc, score))
+            picked.append((doc, sc))
             ids.add(doc.get("id"))
-        for doc, score in results:
+        for sc, w, _neg, doc in ranked:
             if len(picked) >= k:
                 break
             if doc.get("id") in ids:
@@ -854,7 +1113,7 @@ class RAGService:
             if per_title.get(title, 0) >= max_per_title:
                 continue
             per_title[title] = per_title.get(title, 0) + 1
-            picked.append((doc, score))
+            picked.append((doc, sc))
             ids.add(doc.get("id"))
         return picked[:k]
 
@@ -893,48 +1152,64 @@ class RAGService:
                                  hint="可查看《本科教学质量报告》或对应学院简介中的统计口径")
         return build_refusal(missing="与该问题直接相关的信息", titles=titles)
 
-    def _snippet_answer(self, query: str, results) -> str:
-        """有同主题、可引用原文时的“资料记载如下”回答；找不到返回空串。"""
+    def _snippet_answer(self, query: str, results):
+        """有同主题、可引用原文时的“资料记载如下”回答；返回 (text, src_doc)。"""
         snippet, src_doc = self._relevant_snippet(query, results)
         if not snippet:
-            return ""
+            return "", None
         title = (src_doc or {}).get("title") or ""
         ref = (src_doc or {}).get("url", "") or ""
         tail = f"\n（来源：{title}｜{ref}）" if ref else (f"\n（来源：{title}）" if title else "")
-        return "资料记载如下：\n" + snippet + tail
+        return "资料记载如下：\n" + snippet + tail, src_doc
+
+    @staticmethod
+    def _sources_for_doc(doc) -> list[dict]:
+        """收口换成原文片段时，把来源表同步成该文档（编号 1）。"""
+        if not doc:
+            return []
+        _ctx, srcs = build_context([(doc, 1.0)])
+        return srcs
 
     def _soft_finalize(self, final: str, ctx: str, query: str, results, intent: str):
-        """收口：答案优先（guidance 直接采用一般性答复）；高风险无据先试原文片段，再四段式拒答。"""
+        """收口：答案优先（guidance 直接采用一般性答复）；高风险无据先试原文片段，再四段式拒答。
+
+        返回 (final_text, ok, sources_override)：sources_override 非 None 时由调用方替换来源表，
+        保证「答案/结论」与「来源列表」一致（P1：原文片段/拒答模板出口不再挂无关来源）。
+        """
         refused = is_refusal_text(final)
         # 低置信/资料覆盖不足（guidance）：只要模型给出了一般性答复就保留，不套拒答模板
         if intent == "guidance":
             if final and final.strip() and not refused:
-                return final, True
-            return (self._snippet_answer(query, results) or self._refusal_text(query, results)), True
+                return final, True, None
+            ans, doc = self._snippet_answer(query, results)
+            if ans:
+                return ans, True, self._sources_for_doc(doc)
+            return self._refusal_text(query, results), True, []
         ok, reason, high_risk = faithfulness_verdict(final, ctx, query)
         # 高风险事实（211/985/排名/金额/学费/分数线）无据：先尝试原文片段，再统一四段式拒答
         if not ok and high_risk and not refused:
-            ans = self._snippet_answer(query, results)
+            ans, doc = self._snippet_answer(query, results)
             if ans:
-                return ans, True
-            return self._refusal_text(query, results), False
+                return ans, True, self._sources_for_doc(doc)
+            return self._refusal_text(query, results), False, []
         if not ok and not high_risk and not refused:
             # 答案里已自带“资料未直接收录/一般性信息/以官方为准”等声明时不再叠加尾注
             if re.search(r"资料未|未收录|未直接|一般性信息|以官方|以学校官方", final or ""):
-                return final, True
-            note = "（注：该结论未在资料中直接给出，请以原文为准）"
-            return (final + note) if final else self._refusal_text(query, results), True
+                return final, True, None
+            if not final:
+                return self._refusal_text(query, results), True, []
+            return final + "（注：该结论未在资料中直接给出，请以原文为准）", True, None
         if intent == "numeric" and (refused or reason == "number_not_in_context"
                                     or not any(ch.isdigit() for ch in (final or ""))):
             ne = numeric_extract(query, ctx)
             if ne:
-                return ne, True
+                return ne, True, None
         if refused:
-            ans = self._snippet_answer(query, results)
+            ans, doc = self._snippet_answer(query, results)
             if ans:
-                return ans, True
-            return self._refusal_text(query, results), True
-        return final, True
+                return ans, True, self._sources_for_doc(doc)
+            return self._refusal_text(query, results), True, []
+        return final, True, None
 
     # 兼容旧调用方（多问题拆分在 API 层逐条处理）
     @staticmethod

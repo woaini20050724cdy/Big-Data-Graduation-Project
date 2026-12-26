@@ -103,16 +103,28 @@ export interface Health {
 }
 
 export interface EvalMetrics {
-  exact?: number
-  f1?: number
-  kw_cov?: number
+  verdict?: 'OK' | 'GAP' | 'WRONG' | string
+  keypoint_cov?: number | null
   num_match?: number | null
   source_hit?: boolean | null
-  insufficient?: boolean
+  source_basis?: 'cited' | 'all' | null
+  cited?: number[]
   refused?: boolean
+  insufficient?: boolean
   cached?: boolean
   top_score?: number
-  norag_f1?: number | null
+  ctx_recall?: number | null
+  ctx_precision?: number | null
+  ctx_chunks?: number | null
+  ctx_rel?: number | null
+  cite_ok?: boolean | null
+  cite_total?: number
+  cite_invalid?: number
+  num_total?: number | null
+  num_halluc?: number | null
+  halluc_rate?: number | null
+  halluc_nums?: string[]
+  ttft_ms?: number | null
 }
 
 export interface EvalCase {
@@ -224,4 +236,51 @@ export interface CrawlRunSummary {
   fetch?: { pages_ok?: number; files_ok?: number; pages_rejected?: number; files_rejected?: number; failures?: unknown[] }
   index?: { ran?: boolean; chunks_before?: number; chunks_after?: number; rc?: number }
   audit?: { ran?: boolean; rc?: number; report?: string }
+}
+
+export interface LlmProviderConfig {
+  name: string
+  label: string
+  base_url: string
+  base_url_hint: string
+  model: string
+  model_hint: string
+  api_key_set: boolean
+  api_key_masked: string
+  rpm: number
+  rpd: number
+  free_tokens: number
+}
+
+export interface LlmConfig {
+  llm_backend: 'auto' | 'api' | 'local'
+  api_chain: string
+  api_egress: 'context' | 'question_only'
+  providers: Record<string, LlmProviderConfig>
+  chain: string[]
+  local: { model: string; exists: boolean; n_threads: number; max_tokens: number }
+  api_token_configured: boolean
+  override_saved: boolean
+  health: {
+    mode?: string
+    backend?: string
+    chain?: Array<{
+      name: string
+      kind?: string
+      model?: string
+      available?: boolean
+      quota_left?: number | null
+      free_tokens?: number
+      last_error?: string
+    }>
+  }
+}
+
+export interface LlmTestResult {
+  ok: boolean
+  provider?: string
+  model?: string
+  latency_ms?: number
+  reply?: string
+  error?: string
 }
